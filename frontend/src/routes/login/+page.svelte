@@ -55,7 +55,7 @@
 		<Card variant="elevated">
 			<div class="login-card-body">
 				<div class="brand-header">
-					<div class="brand-mark">TG</div>
+					<img src="/tap-guru.png" alt="Logo TapGuru" class="brand-logo" />
 					<div>
 						<h1 class="m3-font-headline-medium">TapGuru Portal</h1>
 						<p class="subtitle">Manajemen Kehadiran Guru Sekolah Dasar</p>
@@ -126,16 +126,12 @@
 		gap: 14px;
 	}
 
-	.brand-mark {
-		width: 52px;
-		height: 52px;
+	.brand-logo {
+		width: 56px;
+		height: 56px;
 		border-radius: 16px;
-		display: grid;
-		place-items: center;
-		font-weight: 800;
-		font-size: 1.25rem;
-		background: var(--m3c-primary);
-		color: var(--m3c-on-primary);
+		object-fit: cover;
+		flex-shrink: 0;
 	}
 
 	h1 {

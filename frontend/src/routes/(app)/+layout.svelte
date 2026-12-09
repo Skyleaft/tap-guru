@@ -46,7 +46,7 @@
 					class="school-logo"
 				/>
 			{:else}
-				<div class="school-fallback">TG</div>
+				<img src="/tap-guru.png" alt="Logo TapGuru" class="school-logo" />
 			{/if}
 			<span class="brand-title">TapGuru</span>
 		</div>
@@ -141,19 +141,6 @@
 		border-radius: 14px;
 		object-fit: cover;
 		border: 1px solid var(--m3c-outline-variant);
-		flex-shrink: 0;
-	}
-
-	.school-fallback {
-		width: 42px;
-		height: 42px;
-		border-radius: 14px;
-		display: grid;
-		place-items: center;
-		font-weight: 800;
-		font-size: 0.95rem;
-		background: var(--m3c-primary);
-		color: var(--m3c-on-primary);
 		flex-shrink: 0;
 	}
 
