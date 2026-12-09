@@ -16,7 +16,7 @@
 ```text
 +-----------------------------------+       +--------------------------------------+
 |   Mobile App (Flutter)            |       |   Web Portal (SvelteKit 3)           |
-|   UI: material_3_expressive       |       |   UI: KTibow/m3-svelte               |
+|   UI: material_3_expressive       |       |   UI: KTibow/m3-svelte + Aurora      |
 |   Role: GURU                      |       |   Role: OPERATOR, KEPSEK, ADMIN      |
 |   - Check-in / Check-out (GPS)    |       |   - Realtime Monitoring (SSE)        |
 |   - Attendance Logs               |       |   - Recap & Export (XLSX / PDF)      |
@@ -72,6 +72,7 @@ Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode d
 ### 2.2 Web Frontend (SvelteKit 3)
 *   **Framework:** SvelteKit 3 (Svelte 5 runes `$state`, `$derived`, `$effect`).
 *   **UI Library:** `KTibow/m3-svelte` (Material Design 3 components, dynamic color tokens, elevation, typography).
+*   **Visual & Motion Design:** Ambient **Aurora Mesh Background** berbasis M3 dynamic color tokens (`primary`, `secondary`, `tertiary` containers) serta interaktivitas menggunakan **`svelte/animate`** (`flip`), **`svelte/transition`** (`fly`, `fade`, `scale`, `slide`), dan **`svelte/motion`** (`Spring`, `Tween`).
 *   **State & Data Fetching:** Native `fetch` via SvelteKit `load` functions + `EventSource` untuk SSE realtime monitoring.
 *   **Validation:** `zod` / `valibot`.
 
@@ -326,6 +327,16 @@ Seluruh validasi lokasi dan waktu dilakukan di **Backend Rust**.
 *   Setiap pembaruan pada `school_settings` dilakukan melalui SeaORM `ActiveModel` dalam transaksi bersama pencatatan ke `audit_logs` (menyimpan *before/after snapshot* pada kolom `metadata` JSONB).
 *   Upload logo sekolah divalidasi (MIME type PNG/JPEG via *magic bytes*, maks 2 MB) dan disimpan ke Object Storage; jika sudah ada `logo_key` sebelumnya, file lama dihapus secara asinkron.
 
+### 6.5 Web UI: Aurora Background & Interaktivitas Svelte Animate
+*   **Aurora Ambient Background (`AuroraBackground.svelte`):**
+    *   Latar belakang halaman (`login/` dan `(app)/+layout.svelte`) menggunakan lapisan *multi-blob radial gradient* lembut (*aurora mesh*) yang mengadopsi token warna Material Design 3 (`--m3-scheme-primary-container`, `--m3-scheme-secondary-container`, `--m3-scheme-tertiary-container`) sehingga harmonis di mode terang maupun gelap.
+    *   Animasi drift aurora dijalankan murni via properti GPU-composited (`transform: translate3d(...) scale(...)` dan `opacity`) dengan *blur* lembut dan overlay permukaan semi-transparan (`surface` / `backdrop-filter: blur(...)`) pada M3 Cards agar keterbacaan teks tetap memenuhi kontras WCAG.
+    *   Menghormati preferensi aksesibilitas `@media (prefers-reduced-motion: reduce)` dengan membekukan animasi latar secara otomatis.
+*   **Svelte Animate & Motion (`svelte/animate`, `svelte/transition`, `svelte/motion`):**
+    *   **List Reordering (`animate:flip`):** Diterapkan pada daftar kehadiran realtime (`monitoring/`) ketika baris guru berpindah urutan/status akibat event SSE baru, daftar antrean persetujuan cuti (`leaves/`), serta manajemen hari libur (`settings/`).
+    *   **Micro-transitions (`transition:fly` / `fade` / `scale` / `slide`):** Memberi umpan balik visual saat baris absensi baru masuk dari SSE, perpindahan tab pengaturan sekolah, pembukaan modal review cuti, dan status *geofence badge*.
+    *   **Physics-based Motion (`Spring` / `Tween` dari `svelte/motion`):** Menganimasikan perubahan angka KPI harian (*Hadir*, *Terlambat*, *Izin/Cuti*, *Alpha*) secara mulus saat data SSE diterima, serta respons halus pada elemen interaktif kartu dan progress bar kehadiran.
+
 ---
 
 ## 7. API Specification
@@ -420,17 +431,19 @@ backend/
 src/
 ├── lib/
 │   ├── api/           # Typed API client & SSE wrapper
-│   ├── components/    # M3 Cards, DataTable, GeofenceBadge, LeaveDialog
+│   ├── components/    # AuroraBackground, M3 Cards (glass surface), DataTable, GeofenceBadge, LeaveDialog
+│   ├── motion/        # Preset svelte/animate (flip), svelte/transition, & Spring KPI helpers
 │   └── stores/        # Realtime monitoring state (Svelte 5 runes)
 ├── routes/
-│   ├── login/
+│   ├── +layout.svelte         # Global M3 theme tokens & prefers-reduced-motion handling
+│   ├── login/                 # Halaman login dengan AuroraBackground & transisi form
 │   ├── (app)/
-│   │   ├── +layout.svelte     # M3 NavigationRail / Drawer berbasis role (+ identitas sekolah)
-│   │   ├── monitoring/        # Realtime dashboard
+│   │   ├── +layout.svelte     # AuroraBackground + M3 NavigationRail / Drawer (+ identitas sekolah)
+│   │   ├── monitoring/        # Realtime dashboard (Spring KPI counter + animate:flip list SSE)
 │   │   ├── recap/             # Filter recap & tombol export XLSX/PDF
-│   │   ├── leaves/            # Persetujuan cuti/izin/sakit
+│   │   ├── leaves/            # Persetujuan cuti/izin/sakit (animate:flip + slide/fly modal)
 │   │   ├── users/             # Manajemen akun
-│   │   └── settings/          # Tab: Data Sekolah & Logo, Geofence & Map Picker, Jam Kerja, Hari Libur
+│   │   └── settings/          # Tab interaktif: Data Sekolah & Logo, Geofence & Map Picker, Jam Kerja, Hari Libur
 ```
 
 ### 8.3 Mobile App (Flutter + `material_3_expressive`)
