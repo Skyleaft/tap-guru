@@ -1,7 +1,7 @@
 import { cubicOut } from 'svelte/easing';
 import { Spring } from 'svelte/motion';
 import type { FlipParams } from 'svelte/animate';
-import type { FlyParams, ScaleParams, SlideParams } from 'svelte/transition';
+import type { FadeParams, FlyParams, ScaleParams, SlideParams } from 'svelte/transition';
 
 export const flipPreset: FlipParams = {
 	duration: 380,
@@ -11,6 +11,18 @@ export const flipPreset: FlipParams = {
 export const flyRowPreset: FlyParams = {
 	y: 14,
 	duration: 280,
+	easing: cubicOut
+};
+
+export const pageEnterPreset: FlyParams = {
+	y: 12,
+	duration: 240,
+	delay: 80,
+	easing: cubicOut
+};
+
+export const pageExitPreset: FadeParams = {
+	duration: 140,
 	easing: cubicOut
 };
 

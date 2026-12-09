@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { fade, fly } from 'svelte/transition';
 	import { Button, Icon, NavCMLX, NavCMLXItem, snackbar } from 'm3-svelte';
 	import iconDashboard from '@ktibow/iconset-material-symbols/dashboard';
 	import iconCalendarMonth from '@ktibow/iconset-material-symbols/calendar-month';
@@ -11,6 +12,7 @@
 	import iconLogout from '@ktibow/iconset-material-symbols/logout';
 	import AuroraBackground from '$lib/components/AuroraBackground.svelte';
 	import { apiFetch } from '$lib/api/client';
+	import { pageEnterPreset, pageExitPreset } from '$lib/motion/presets';
 
 	let { data, children } = $props();
 
@@ -91,7 +93,15 @@
 			</header>
 
 			<main class="main-area">
-				{@render children()}
+				{#key page.url.pathname}
+					<div
+						class="page-stage"
+						in:fly={pageEnterPreset}
+						out:fade={pageExitPreset}
+					>
+						{@render children()}
+					</div>
+				{/key}
 			</main>
 		</div>
 	</div>
@@ -219,6 +229,13 @@
 	}
 
 	.main-area {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		min-width: 0;
+	}
+
+	.page-stage {
+		grid-area: 1 / 1;
 		display: flex;
 		flex-direction: column;
 		gap: 18px;
