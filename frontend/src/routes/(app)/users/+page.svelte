@@ -275,6 +275,11 @@
 		min-width: min(82vw, 420px);
 	}
 
+	.user-form > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
+	}
+
 	.switch-row {
 		display: flex;
 		justify-content: space-between;

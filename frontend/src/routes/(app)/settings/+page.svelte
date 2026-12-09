@@ -5,13 +5,23 @@
 	import {
 		Button,
 		Card,
+		DateFieldOutlined,
+		Divider,
+		Icon,
+		ListItem,
 		SelectOutlined,
+		Slider,
 		Switch,
 		Tabs,
 		TextFieldOutlined,
 		TextFieldOutlinedMultiline,
+		TimePickerDial,
 		snackbar
 	} from 'm3-svelte';
+	import iconSchedule from '@ktibow/iconset-material-symbols/schedule';
+	import iconDelete from '@ktibow/iconset-material-symbols/delete';
+	import iconMyLocation from '@ktibow/iconset-material-symbols/my-location';
+	import iconUpload from '@ktibow/iconset-material-symbols/upload';
 	import GeofenceBadge from '$lib/components/GeofenceBadge.svelte';
 	import {
 		apiFetch,
@@ -45,14 +55,15 @@
 	// Geofence fields
 	let latitude = $state('-6.200000');
 	let longitude = $state('106.816666');
-	let radiusMeters = $state('100');
+	let radiusMeters = $state(100);
 	let geofenceEnabled = $state(true);
 
-	// Schedule fields
+	// Schedule fields (HH:MM:SS for backend, HH:MM for TimePickerDial)
 	let checkInStart = $state('06:00:00');
 	let checkInDeadline = $state('07:15:00');
 	let checkOutStart = $state('14:00:00');
 	let timezone = $state('Asia/Jakarta');
+	let activeTimeField = $state<'start' | 'deadline' | 'checkout' | null>(null);
 
 	// Holiday fields
 	let newHolidayDate = $state('');
@@ -61,8 +72,17 @@
 	const canEdit = $derived(data.user.role === 'ADMIN' || data.user.role === 'OPERATOR');
 	const canEditGeofence = $derived(
 		data.user.role === 'ADMIN' ||
-			(data.user.role === 'OPERATOR' && (settings?.geofence.operator_can_toggle_geofence ?? false))
+			(data.user.role === 'OPERATOR' &&
+				(settings?.geofence.operator_can_toggle_geofence ?? false))
 	);
+
+	function toHm(timeStr: string): string {
+		return timeStr.slice(0, 5);
+	}
+
+	function toHms(hm: string): string {
+		return hm.length === 5 ? `${hm}:00` : hm;
+	}
 
 	function hydrate(s: SchoolSettingsResponse) {
 		settings = s;
@@ -81,7 +101,7 @@
 
 		latitude = String(s.geofence.latitude);
 		longitude = String(s.geofence.longitude);
-		radiusMeters = String(s.geofence.radius_meters);
+		radiusMeters = s.geofence.radius_meters;
 		geofenceEnabled = s.geofence.geofence_enabled;
 
 		checkInStart = s.schedule.check_in_start;
@@ -162,7 +182,7 @@
 				body: JSON.stringify({
 					latitude: Number(latitude),
 					longitude: Number(longitude),
-					radius_meters: Number(radiusMeters),
+					radius_meters: Math.round(Number(radiusMeters)),
 					geofence_enabled: geofenceEnabled
 				})
 			});
@@ -194,13 +214,12 @@
 		e.preventDefault();
 		saving = true;
 		try {
-			const normalizeTime = (t: string) => (t.length === 5 ? `${t}:00` : t);
 			const updated = await apiFetch<SchoolSettingsResponse>('/web/settings/schedule', {
 				method: 'PUT',
 				body: JSON.stringify({
-					check_in_start: normalizeTime(checkInStart),
-					check_in_deadline: normalizeTime(checkInDeadline),
-					check_out_start: normalizeTime(checkOutStart),
+					check_in_start: toHms(checkInStart),
+					check_in_deadline: toHms(checkInDeadline),
+					check_out_start: toHms(checkOutStart),
 					timezone
 				})
 			});
@@ -215,7 +234,10 @@
 
 	async function addHoliday(e: SubmitEvent) {
 		e.preventDefault();
-		if (!newHolidayDate || !newHolidayDesc.trim()) return;
+		if (!newHolidayDate || !newHolidayDesc.trim()) {
+			snackbar('Tanggal dan keterangan hari libur wajib diisi.');
+			return;
+		}
 		saving = true;
 		try {
 			const created = await apiFetch<HolidayItem>('/web/holidays', {
@@ -298,7 +320,13 @@
 									logoFile = target.files?.[0] ?? null;
 								}}
 							/>
-							<Button variant="tonal" onclick={uploadLogo} disabled={!logoFile || saving}>
+							<Button
+								variant="tonal"
+								iconType="left"
+								onclick={uploadLogo}
+								disabled={!logoFile || saving}
+							>
+								<Icon icon={iconUpload} />
 								Unggah Logo (PNG/JPG, maks 2 MB)
 							</Button>
 						</div>
@@ -335,7 +363,7 @@
 	<div transition:slide={slideTabPreset}>
 		<Card variant="elevated">
 			<form class="section-body form-grid" onsubmit={saveGeofence}>
-				<div class="full-span switch-banner">
+				<label class="full-span switch-banner">
 					<div>
 						<strong>Lock Location (Geofence Absensi)</strong>
 						<p class="muted">
@@ -343,19 +371,27 @@
 						</p>
 					</div>
 					<Switch bind:checked={geofenceEnabled} disabled={!canEditGeofence} />
-				</div>
+				</label>
 
 				<TextFieldOutlined label="Latitude Sekolah" bind:value={latitude} required disabled={!canEditGeofence} />
 				<TextFieldOutlined label="Longitude Sekolah" bind:value={longitude} required disabled={!canEditGeofence} />
-				<TextFieldOutlined
-					label="Radius Geofence (meter)"
-					type="number"
-					min="1"
-					max="10000"
-					bind:value={radiusMeters}
-					required
-					disabled={!canEditGeofence}
-				/>
+
+				<div class="full-span slider-card">
+					<div class="slider-head">
+						<span>Radius Geofence</span>
+						<strong>{Math.round(radiusMeters)} meter</strong>
+					</div>
+					<Slider
+						bind:value={radiusMeters}
+						min={25}
+						max={1000}
+						step={25}
+						stops
+						size="s"
+						format={(n) => `${Math.round(n)}m`}
+						disabled={!canEditGeofence}
+					/>
+				</div>
 
 				<div class="full-span map-preview">
 					<iframe
@@ -366,7 +402,8 @@
 
 				{#if canEditGeofence}
 					<div class="full-span action-between">
-						<Button variant="outlined" onclick={useBrowserCoordinates}>
+						<Button variant="outlined" iconType="left" onclick={useBrowserCoordinates}>
+							<Icon icon={iconMyLocation} />
 							Ambil Koordinat Perangkat Ini
 						</Button>
 						<Button variant="filled" disabled={saving}>
@@ -381,27 +418,72 @@
 	<div transition:slide={slideTabPreset}>
 		<Card variant="elevated">
 			<form class="section-body form-grid" onsubmit={saveSchedule}>
-				<TextFieldOutlined
-					label="Jam Mulai Check-In"
-					type="time"
-					step="1"
-					bind:value={checkInStart}
-					disabled={!canEdit}
-				/>
-				<TextFieldOutlined
-					label="Batas Tepat Waktu (Deadline)"
-					type="time"
-					step="1"
-					bind:value={checkInDeadline}
-					disabled={!canEdit}
-				/>
-				<TextFieldOutlined
-					label="Jam Mulai Check-Out"
-					type="time"
-					step="1"
-					bind:value={checkOutStart}
-					disabled={!canEdit}
-				/>
+				<div class="time-field-box">
+					<TextFieldOutlined
+						label="Jam Mulai Check-In"
+						value={toHm(checkInStart)}
+						readonly
+						disabled={!canEdit}
+						trailing={canEdit
+							? {
+									icon: iconSchedule,
+									title: 'Pilih jam mulai check-in',
+									onclick: () => (activeTimeField = 'start')
+								}
+							: undefined}
+					/>
+					{#if canEdit}
+						<Button variant="tonal" size="s" iconType="left" onclick={() => (activeTimeField = 'start')}>
+							<Icon icon={iconSchedule} />
+							Pilih Jam ({toHm(checkInStart)})
+						</Button>
+					{/if}
+				</div>
+
+				<div class="time-field-box">
+					<TextFieldOutlined
+						label="Batas Tepat Waktu (Deadline)"
+						value={toHm(checkInDeadline)}
+						readonly
+						disabled={!canEdit}
+						trailing={canEdit
+							? {
+									icon: iconSchedule,
+									title: 'Pilih batas tepat waktu',
+									onclick: () => (activeTimeField = 'deadline')
+								}
+							: undefined}
+					/>
+					{#if canEdit}
+						<Button variant="tonal" size="s" iconType="left" onclick={() => (activeTimeField = 'deadline')}>
+							<Icon icon={iconSchedule} />
+							Pilih Jam ({toHm(checkInDeadline)})
+						</Button>
+					{/if}
+				</div>
+
+				<div class="time-field-box">
+					<TextFieldOutlined
+						label="Jam Mulai Check-Out"
+						value={toHm(checkOutStart)}
+						readonly
+						disabled={!canEdit}
+						trailing={canEdit
+							? {
+									icon: iconSchedule,
+									title: 'Pilih jam mulai check-out',
+									onclick: () => (activeTimeField = 'checkout')
+								}
+							: undefined}
+					/>
+					{#if canEdit}
+						<Button variant="tonal" size="s" iconType="left" onclick={() => (activeTimeField = 'checkout')}>
+							<Icon icon={iconSchedule} />
+							Pilih Jam ({toHm(checkOutStart)})
+						</Button>
+					{/if}
+				</div>
+
 				<SelectOutlined
 					label="Zona Waktu Sekolah"
 					bind:value={timezone}
@@ -422,31 +504,66 @@
 				{/if}
 			</form>
 		</Card>
+
+		{#if activeTimeField}
+			<TimePickerDial
+				time={activeTimeField === 'start'
+					? toHm(checkInStart)
+					: activeTimeField === 'deadline'
+						? toHm(checkInDeadline)
+						: toHm(checkOutStart)}
+				setTime={(t) => {
+					if (activeTimeField === 'start') checkInStart = toHms(t);
+					else if (activeTimeField === 'deadline') checkInDeadline = toHms(t);
+					else if (activeTimeField === 'checkout') checkOutStart = toHms(t);
+				}}
+				close={() => (activeTimeField = null)}
+			/>
+		{/if}
 	</div>
 {:else}
 	<div transition:slide={slideTabPreset} class="holiday-stack">
 		{#if canEdit}
 			<form class="glass-surface holiday-form" onsubmit={addHoliday}>
-				<TextFieldOutlined label="Tanggal Libur" type="date" bind:value={newHolidayDate} required />
+				<DateFieldOutlined
+					label="Tanggal Libur"
+					datePickerTitle="Pilih Tanggal Libur"
+					bind:value={newHolidayDate}
+					required
+				/>
 				<TextFieldOutlined label="Keterangan Libur" bind:value={newHolidayDesc} required />
 				<Button variant="filled" disabled={saving}>+ Tambah Libur</Button>
 			</form>
 		{/if}
 
-		<div class="glass-surface holiday-list">
-			{#each holidays as h (h.id)}
-				<div class="holiday-row" animate:flip={flipPreset}>
-					<div>
-						<strong>{h.holiday_date}</strong>
-						<div class="muted">{h.description}</div>
-					</div>
-					{#if canEdit}
-						<Button variant="text" onclick={() => deleteHoliday(h.id)}>Hapus</Button>
-					{/if}
-				</div>
-			{:else}
+		<div class="glass-surface holiday-card">
+			{#if holidays.length === 0}
 				<div class="empty-msg">Belum ada hari libur terdaftar.</div>
-			{/each}
+			{:else}
+				<ul class="holiday-list">
+					{#each holidays as h, i (h.id)}
+						<div animate:flip={flipPreset}>
+							<ListItem overline={h.holiday_date} headline={h.description}>
+								{#snippet trailing()}
+									{#if canEdit}
+										<Button
+											variant="text"
+											iconType="full"
+											title="Hapus hari libur"
+											onclick={() => deleteHoliday(h.id)}
+										>
+											<Icon icon={iconDelete} />
+										</Button>
+									{/if}
+								{/snippet}
+							</ListItem>
+							{#if i < holidays.length - 1}
+								<Divider inset />
+							{/if}
+						</div>
+					{/each}
+				</ul>
+			{/if}
 		</div>
 	</div>
 {/if}
@@ -523,8 +640,31 @@
 		gap: 14px;
 	}
 
+	.form-grid > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
+	}
+
 	.full-span {
 		grid-column: 1 / -1;
+		min-width: 0;
+	}
+
+	.full-span > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.time-field-box {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.time-field-box > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
 	}
 
 	.switch-banner {
@@ -535,6 +675,23 @@
 		padding: 14px 16px;
 		border-radius: 16px;
 		background: var(--m3c-surface-container);
+		cursor: pointer;
+	}
+
+	.slider-card {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 14px 16px;
+		border-radius: 16px;
+		background: var(--m3c-surface-container);
+	}
+
+	.slider-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		font-size: 0.9rem;
 	}
 
 	.map-preview iframe {
@@ -563,35 +720,45 @@
 	}
 
 	.holiday-form {
+		position: relative;
+		z-index: 20;
 		padding: 16px 20px;
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(210px, 260px) 1fr auto;
 		gap: 14px;
-		align-items: flex-end;
-		flex-wrap: wrap;
+		align-items: center;
+	}
+
+	.holiday-form > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.holiday-form :global(.picker) {
+		z-index: 50;
+	}
+
+	.holiday-card {
+		position: relative;
+		z-index: 1;
+		padding: 8px 6px;
 	}
 
 	.holiday-list {
-		padding: 12px 18px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.holiday-row {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		padding: 10px 8px;
-		border-bottom: 1px solid color-mix(in srgb, var(--m3c-outline-variant) 30%, transparent);
-	}
-
-	.holiday-row:last-child {
-		border-bottom: none;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
 
 	.empty-msg {
 		padding: 28px;
 		text-align: center;
 		color: var(--m3c-on-surface-variant);
+	}
+
+	@media (width < 48rem) {
+		.holiday-form {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>

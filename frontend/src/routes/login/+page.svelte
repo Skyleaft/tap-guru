@@ -114,10 +114,10 @@
 	}
 
 	.login-card-body {
-		padding: 16px;
+		padding: 8px;
 		display: flex;
 		flex-direction: column;
-		gap: 20px;
+		gap: 18px;
 	}
 
 	.brand-header {
@@ -163,6 +163,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
+	}
+
+	.login-form > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
 	}
 
 	.submit-row {

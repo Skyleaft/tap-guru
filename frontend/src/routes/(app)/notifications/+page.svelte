@@ -192,6 +192,11 @@
 		gap: 14px;
 	}
 
+	.broadcast-form > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
+	}
+
 	.broadcast-form h2,
 	.history-pane h2 {
 		margin: 0 0 8px;

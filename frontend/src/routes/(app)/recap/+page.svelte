@@ -175,17 +175,23 @@
 
 	.filter-bar {
 		padding: 16px 20px;
-		display: flex;
-		align-items: flex-end;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		align-items: end;
 		gap: 14px;
-		flex-wrap: wrap;
+	}
+
+	.filter-bar > :global(.m3-container) {
+		width: 100%;
+		min-width: 0;
 	}
 
 	.native-select {
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		min-width: 220px;
+		min-width: 0;
+		width: 100%;
 		font-size: 0.78rem;
 		color: var(--m3c-on-surface-variant);
 	}

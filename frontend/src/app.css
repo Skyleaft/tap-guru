@@ -8,8 +8,9 @@
 
 :root {
 	color-scheme: light dark;
-	--m3v-source: #1b6b52;
-	--m3-font: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+	box-sizing: border-box;
+	--m3v-source: #0786d5;
+	--m3-font: "Google Sans Flex", "Plus Jakarta Sans", Roboto, system-ui, sans-serif;
 
 	/* M3 scheme aliases for Aurora Mesh Background */
 	--m3-scheme-primary-container: var(--m3c-primary-container);
@@ -24,22 +25,31 @@
 	font-family: var(--m3-font);
 }
 
-* {
-	box-sizing: border-box;
-}
-
 body {
 	margin: 0;
-	min-height: 100vh;
+	min-height: 100dvh;
 	overflow-x: hidden;
+	--m3v-bottom-offset: 0px;
+}
+
+@media (width < 52.5rem) {
+	body {
+		--m3v-bottom-offset: 4.75rem;
+	}
 }
 
 .glass-surface {
-	background-color: color-mix(in srgb, var(--m3c-surface-container-low) 82%, transparent);
+	background-color: color-mix(in srgb, var(--m3c-surface-container-low) 84%, transparent);
+	--m3v-background: var(--m3c-surface-container-low);
 	backdrop-filter: blur(18px) saturate(140%);
 	-webkit-backdrop-filter: blur(18px) saturate(140%);
 	border: 1px solid color-mix(in srgb, var(--m3c-outline-variant) 55%, transparent);
-	border-radius: 24px;
+	border-radius: var(--m3-shape-extra-large);
+}
+
+.form-field-fill > .m3-container {
+	width: 100%;
+	min-width: 0;
 }
 
 .status-pill {
@@ -47,10 +57,11 @@ body {
 	align-items: center;
 	gap: 6px;
 	padding: 4px 12px;
-	border-radius: 999px;
+	border-radius: var(--m3-shape-full);
 	font-size: 0.78rem;
 	font-weight: 600;
 	letter-spacing: 0.02em;
+	white-space: nowrap;
 }
 
 .status-hadir {
