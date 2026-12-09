@@ -21,6 +21,7 @@
 |   - Check-in / Check-out (GPS)    |       |   - Realtime Monitoring (SSE)        |
 |   - Attendance Logs               |       |   - Recap & Export (XLSX / PDF)      |
 |   - Leave Requests (Cuti/Izin/Skt)|       |   - User Management & Approvals      |
+|   - Notif Inbox & GitHub Updater  |       |   - Broadcast Notif & School Data |
 +-----------------+-----------------+       +------------------+-------------------+
                   | HTTPS (REST JSON)                          | HTTPS (REST JSON + SSE)
                   v                                            v
@@ -58,7 +59,7 @@
 
 Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode diorganisasi berdasarkan **fitur/use-case bisnis** (`features/*`), bukan lapisan teknis horizontal (`controllers`, `services`, `repositories`).
 
-*   **Self-Contained Feature Slices:** Setiap fitur (misal `auth`, `attendance`, `school_settings`, `leaves`, `monitoring`, `recap`, `users`) berada dalam modulnya sendiri yang berisi Axum route/handler, request/response DTO, validasi input, aturan bisnis, serta kueri SeaORM spesifik untuk fitur tersebut.
+*   **Self-Contained Feature Slices:** Setiap fitur (misal `auth`, `attendance`, `school_settings`, `leaves`, `monitoring`, `recap`, `users`, `notifications`) berada dalam modulnya sendiri yang berisi Axum route/handler, request/response DTO, validasi input, aturan bisnis, serta kueri SeaORM spesifik untuk fitur tersebut.
 *   **Low Coupling, High Cohesion:** Perubahan pada satu fitur (misal penambahan kolom data sekolah di `school_settings`) terisolasi di dalam slice tersebut tanpa menyentuh lapisan abstraksi repository global.
 *   **Thin Shared Kernel (`shared/` & `db/`):** Hanya komponen lintas-fitur yang diletakkan di shared layer:
     *   `db/`: SeaORM generated `entities/` (representasi tabel & relasi) dan `migration/` (`sea-orm-migration`).
@@ -75,7 +76,7 @@ Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode d
 *   **Auth & Security:** `jsonwebtoken`, `argon2`, `reqwest` (verifikasi Google JWKS), `uuid` (v7 untuk sortable ID).
 *   **Validation:** `validator` atau validasi eksplisit per slice DTO.
 *   **Time & Timezone:** `chrono`, `chrono-tz` (penanganan zona waktu sekolah, misal `Asia/Jakarta`).
-*   **Realtime:** `tokio::sync::broadcast` (single-instance) atau Redis Pub/Sub (multi-instance) + `axum::response::sse`.
+*   **Realtime & Push:** `tokio::sync::broadcast` (single-instance) atau Redis Pub/Sub (multi-instance) + `axum::response::sse`, serta **FCM HTTP v1 API** (`reqwest` + Google Service Account OAuth2) untuk push notification ke perangkat mobile.
 *   **Export Laporan:** `rust_xlsxwriter` (Excel `.xlsx`), `typst` / `genpdf` / `printpdf` (PDF resmi sekolah dengan kop data sekolah).
 *   **Storage:** `aws-sdk-s3` atau `object_store` untuk lampiran surat izin/sakit dan logo sekolah.
 
@@ -94,6 +95,8 @@ Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode d
 *   **Location & Security:** `geolocator`, `safe_device` / pengecekan `Position.isMocked`.
 *   **Networking & State:** `dio` (dengan interceptor refresh token), `riverpod` atau `bloc`.
 *   **Media:** `image_picker`, `file_picker` (untuk upload surat dokter/izin).
+*   **Notifications:** `firebase_core`, `firebase_messaging` (FCM push), `flutter_local_notifications` (foreground notification banner & deep-link routing).
+*   **Update & In-App Updater:** `package_info_plus` (cek versi terpasang), `dio` (fetch GitHub Releases API & download `.apk` dengan progress), `path_provider`, `crypto` (verifikasi SHA-256), `open_filex` / Android `FileProvider` (`REQUEST_INSTALL_PACKAGES`) untuk install APK langsung di dalam aplikasi, serta `url_launcher` sebagai fallback link GitHub Release.
 
 ---
 
@@ -111,11 +114,13 @@ Otorisasi ditegakkan di backend melalui Axum middleware/extractor `RequireRole`.
 | Web: CRUD Users (`role = GURU`) | Deny | Allow | Deny | Allow |
 | Web: CRUD Users (All Roles) | Deny | Deny | Deny | Allow |
 | Web: Approve/Reject Leave Requests | Deny | Read-Only | Allow | Allow |
+| Web: Send Broadcast Notification | Deny | Allow | Allow | Allow |
 | Web: Manage School Profile & Data | Deny | Allow | Read-Only | Allow |
 | Web: Manage Work Hours & Holidays | Deny | Allow | Read-Only | Allow |
 | Web: Toggle Lock Location & Geofence | Deny | Configurable** | Read-Only | Allow |
 | Web: View Audit Logs | Deny | Deny | Deny | Allow |
 | Mobile: View School Profile | Allow | Allow* | Allow* | Allow* |
+| Mobile: View Notifications & In-App Update | Allow | Allow* | Allow* | Allow* |
 
 *\*Flag opsional `can_attend: bool` pada tabel `users` dapat diaktifkan jika Operator/Kepsek juga wajib absen di mobile.*  
 *\*\*Hak Operator mengubah geofence dapat dikontrol via flag konfigurasi sistem.*
@@ -159,6 +164,7 @@ CREATE TYPE auth_provider AS ENUM ('LOCAL', 'GOOGLE_SSO');
 CREATE TYPE attendance_status AS ENUM ('HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'CUTI', 'ALPHA');
 CREATE TYPE leave_type AS ENUM ('CUTI', 'IZIN', 'SAKIT');
 CREATE TYPE leave_status AS ENUM ('PENDING', 'APPROVED', 'REJECTED');
+CREATE TYPE notification_type AS ENUM ('LEAVE_REVIEW', 'BROADCAST', 'SYSTEM');
 
 -- 1. Users
 CREATE TABLE users (
@@ -281,6 +287,32 @@ CREATE TABLE audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at DESC);
+
+-- 8. Device Tokens (FCM Push Notification)
+CREATE TABLE device_tokens (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fcm_token TEXT NOT NULL UNIQUE,
+    platform VARCHAR(20) NOT NULL, -- 'ANDROID' | 'IOS'
+    device_name VARCHAR(150),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_device_tokens_user ON device_tokens(user_id);
+
+-- 9. Notifications (In-App Inbox & History)
+CREATE TABLE notifications (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    notif_type notification_type NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    body TEXT NOT NULL,
+    data JSONB NOT NULL DEFAULT '{}'::jsonb, -- misal {"leave_id": "...", "status": "APPROVED"}
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    read_at TIMESTAMPTZ,
+    created_by UUID REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC);
 ```
 
 ---
@@ -348,6 +380,26 @@ Seluruh validasi lokasi dan waktu dilakukan di **Backend Rust**.
     *   **Micro-transitions (`transition:fly` / `fade` / `scale` / `slide`):** Memberi umpan balik visual saat baris absensi baru masuk dari SSE, perpindahan tab pengaturan sekolah, pembukaan modal review cuti, dan status *geofence badge*.
     *   **Physics-based Motion (`Spring` / `Tween` dari `svelte/motion`):** Menganimasikan perubahan angka KPI harian (*Hadir*, *Terlambat*, *Izin/Cuti*, *Alpha*) secara mulus saat data SSE diterima, serta respons halus pada elemen interaktif kartu dan progress bar kehadiran.
 
+### 6.6 Mobile Feature Update & In-App Updater (GitHub Releases)
+*   **Sumber Rilis:** Mobile app mengecek pembaruan ke **GitHub Releases API** (`GET https://api.github.com/repos/<owner>/<repo>/releases/latest`) atau melalui endpoint komplementer `GET /api/v1/mobile/app-version` (untuk kebijakan `min_supported_version` / *force update* serta URL halaman rilis GitHub resmi).
+*   **Deteksi Versi:** Membandingkan `tag_name` rilis terbaru (misal `v1.2.0`) terhadap versi terpasang (`PackageInfo.version` + `buildNumber` dari `package_info_plus`).
+*   **Alur In-App Updater (Android):**
+    1.  Jika versi baru tersedia, tampilkan M3 Expressive bottom sheet / dialog dengan *release notes* (`body` markdown dari GitHub Release) dan tombol **Update Sekarang** (atau mode wajib jika versi saat ini `< min_supported_version`).
+    2.  Aplikasi mencari asset `.apk` pada `assets[].browser_download_url` dan mengunduhnya menggunakan `dio` ke direktori cache lokal dengan indikator progres unduhan secara *real-time*.
+    3.  Setelah unduhan selesai, verifikasi integritas file (ukuran & hash SHA-256 dari aset checksum / `digest` GitHub Release bila tersedia).
+    4.  Picu instalasi APK langsung dari dalam aplikasi menggunakan `open_filex` / Android `FileProvider` (`Intent.ACTION_VIEW`, dengan izin `REQUEST_INSTALL_PACKAGES` di `AndroidManifest.xml`).
+    5.  Menyediakan tombol fallback **"Buka di GitHub Releases"** (`url_launcher` ke `html_url`) bila pengguna/OS memblokir instalasi langsung (termasuk pada platform iOS).
+
+### 6.7 Notification Engine (Leave Approval & Frontend Broadcast)
+*   **Hybrid Delivery (Database Inbox + FCM Push):** Setiap notifikasi selalu disimpan ke tabel `notifications` terlebih dahulu agar riwayat tetap tersedia di Mobile App meskipun perangkat sedang offline, lalu dikirim secara asinkron ke **FCM HTTP v1 API** berdasarkan `device_tokens` aktif milik penerima.
+*   **Notifikasi Approval Cuti/Izin/Sakit (Otomatis):**
+    *   Saat `KEPALA_SEKOLAH` atau `ADMIN` menyetujui/menolak pengajuan melalui `PATCH /api/v1/web/leaves/{id}/review`, slice `leaves` menerbitkan event internal ke slice `notifications`.
+    *   Sistem membuat record `notifications` (`notif_type = 'LEAVE_REVIEW'`, `data = { "leave_id": ..., "status": "APPROVED" | "REJECTED" }`) dengan pesan status + `review_note` dari peninjau, lalu mengirim push FCM ke perangkat guru terkait.
+    *   Saat guru menekan notifikasi di HP, aplikasi melakukan *deep-link* langsung ke detail pengajuan pada tab **Leaves**.
+*   **Broadcast Notifikasi dari Web Frontend (`OPERATOR`, `KEPALA_SEKOLAH`, `ADMIN`):**
+    *   Dari Web Portal (halaman **Notifications / Pengumuman**), pengguna berwenang dapat menyusun pesan (`title`, `body`) dan memilih target (`ALL_GURU` atau `SELECTED_USERS`).
+    *   Backend endpoint `POST /api/v1/web/notifications/broadcast` memasukkan record batch ke `notifications` (`notif_type = 'BROADCAST'`), mencatat aksi ke `audit_logs`, dan menjalankan pengiriman multicast FCM di background task (`tokio::spawn`).
+
 ---
 
 ## 7. API Specification
@@ -362,6 +414,7 @@ Prefix: `/api/v1`
 *   `POST /auth/logout` — Revoke refresh token.
 
 ### 7.2 Mobile (`role = GURU` atau `can_attend = true`)
+*   `GET /mobile/app-version` — Kebijakan versi minimum (`min_supported_version`) & link GitHub Releases repo resmi (pelengkap cek langsung ke GitHub Releases API).
 *   `GET /mobile/school` — Profil ringkas sekolah (`school_name`, `npsn`, `address`, `logo_url`, jam kerja, `timezone`).
 *   `GET /mobile/attendance/today` — Status absen hari ini + `{ geofence_enabled, school_lat, school_lng, radius_meters }`.
 *   `POST /mobile/attendance/check-in` — Body: `{ latitude, longitude, accuracy_meters, is_mock_location }`.
@@ -369,6 +422,9 @@ Prefix: `/api/v1`
 *   `GET /mobile/attendance/logs?month=12&year=2026` — Summary & list kehadiran bulanan.
 *   `POST /mobile/leaves` — `multipart/form-data` (`leave_type`, `start_date`, `end_date`, `reason`, `attachment`).
 *   `GET /mobile/leaves` — Daftar pengajuan milik sendiri.
+*   `POST /mobile/devices/token` — Registrasi/update FCM token perangkat `{ fcm_token, platform, device_name }`.
+*   `GET /mobile/notifications?unread_only=false` — Daftar notifikasi milik sendiri (approval cuti/izin/sakit & broadcast) + `unread_count`.
+*   `PATCH /mobile/notifications/{id}/read` | `PATCH /mobile/notifications/read-all` — Tandai notifikasi telah dibaca.
 
 ### 7.3 Web (`OPERATOR`, `KEPALA_SEKOLAH`, `ADMIN`)
 *   `GET /realtime/attendance` — SSE stream.
@@ -377,7 +433,9 @@ Prefix: `/api/v1`
 *   `GET /web/recap/export?format=xlsx|pdf&start_date=...&end_date=...` — Unduh file laporan.
 *   `GET /web/users` | `POST /web/users` | `PATCH /web/users/{id}` — Manajemen akun (Operator dibatasi hanya `role = GURU`).
 *   `GET /web/leaves?status=PENDING` — Daftar pengajuan cuti/izin/sakit.
-*   `PATCH /web/leaves/{id}/review` — Body: `{ status: "APPROVED" | "REJECTED", review_note }` (`KEPALA_SEKOLAH`, `ADMIN`).
+*   `PATCH /web/leaves/{id}/review` — Body: `{ status: "APPROVED" | "REJECTED", review_note }` (`KEPALA_SEKOLAH`, `ADMIN`) + memicu notifikasi `LEAVE_REVIEW` ke guru.
+*   `POST /web/notifications/broadcast` — Kirim broadcast notifikasi dari Web Portal (`title`, `body`, `target_scope: "ALL_GURU" | "SELECTED_USERS"`, `user_ids?`).
+*   `GET /web/notifications/history` — Riwayat broadcast notifikasi yang dikirim ke guru.
 *   `GET /web/settings` — Mengambil seluruh konfigurasi & data sekolah (`profile`, `geofence`, `schedule`).
 *   `PUT /web/settings/school` — Update data profil & identitas sekolah (`school_name`, `npsn`, `accreditation`, `address`, `city`, `province`, `postal_code`, `phone`, `email`, `website`, `principal_name`, `principal_nip`).
 *   `POST /web/settings/school/logo` — Upload/ganti logo sekolah (`multipart/form-data`, PNG/JPEG, maks 2 MB).
@@ -429,6 +487,11 @@ backend/
         ├── monitoring/              # Realtime SSE stream & today KPI summary
         ├── recap/                   # CTE recap query & XLSX/PDF export (+ kop sekolah)
         ├── users/                   # User CRUD & role management
+        ├── notifications/           # FCM token, inbox, leave review trigger & web broadcast
+        │   ├── mod.rs               # Sub-router (/mobile/notifications/*, /web/notifications/*)
+        │   ├── fcm_sender.rs        # Client FCM HTTP v1 API
+        │   ├── broadcast.rs         # Broadcast dari Web Frontend ke target guru
+        │   └── inbox.rs             # List, unread count, & mark-as-read
         └── school_settings/         # Profil/data sekolah, logo, geofence, schedule, holidays
             ├── mod.rs               # Sub-router (/web/settings/*, /web/holidays/*, /mobile/school)
             ├── get_settings.rs      # Query profil, geofence, schedule
@@ -454,6 +517,7 @@ src/
 │   │   ├── monitoring/        # Realtime dashboard (Spring KPI counter + animate:flip list SSE)
 │   │   ├── recap/             # Filter recap & tombol export XLSX/PDF
 │   │   ├── leaves/            # Persetujuan cuti/izin/sakit (animate:flip + slide/fly modal)
+│   │   ├── notifications/     # Form broadcast notifikasi ke guru & riwayat broadcast
 │   │   ├── users/             # Manajemen akun
 │   │   └── settings/          # Tab interaktif: Data Sekolah & Logo, Geofence & Map Picker, Jam Kerja, Hari Libur
 ```
@@ -464,13 +528,16 @@ lib/
 ├── core/
 │   ├── network/       # Dio client + JWT refresh interceptor
 │   ├── location/      # Geolocator service + mock detection
+│   ├── notifications/ # FCM setup, local notifications banner & deep-link router
 │   └── theme/         # Material 3 Expressive ThemeData
 ├── features/
 │   ├── auth/          # Google Sign-In (@guru.sd.belajar.id)
 │   ├── attendance/    # Tab 1: Check-in/Check-out + indikator jarak
 │   ├── logs/          # Tab 2: Riwayat kehadiran bulanan
-│   └── leaves/        # Tab 3: Form & status pengajuan cuti/izin/sakit
-└── main.dart          # Bottom NavigationBar (3 tab eksklusif)
+│   ├── leaves/        # Tab 3: Form & status pengajuan cuti/izin/sakit
+│   ├── notifications/ # Notification Inbox (ACC cuti/izin/sakit & broadcast) + badge
+│   └── updater/       # GitHub Releases version checker, APK downloader & in-app installer
+└── main.dart          # Bottom NavigationBar (3 tab eksklusif) + app update/FCM listeners
 ```
 
 ---
@@ -546,7 +613,7 @@ tap-guru/
 └── frontend/                  # SvelteKit 3 + Bun (svelte-adapter-bun)
 ```
 
-*   **Service `app`:** Menggunakan image `tapguru-app`, expose port `8080`, `depends_on: postgres (healthy), minio`, dengan environment `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, dan `RUN_MIGRATIONS=true`.
+*   **Service `app`:** Menggunakan image `tapguru-app`, expose port `8080`, `depends_on: postgres (healthy), minio`, dengan environment `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_JSON`, `GITHUB_RELEASES_REPO`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, dan `RUN_MIGRATIONS=true`.
 *   **Service `postgres`:** `postgres:16-alpine` dengan named volume untuk persistensi data absensi & konfigurasi sekolah.
 *   **Service `minio`:** Object Storage S3-compatible untuk lampiran izin/sakit & logo sekolah (dapat diganti endpoint Cloudflare R2 di produksi).
 *   **Service `caddy` (opsional):** Reverse proxy eksternal untuk HTTPS/TLS otomatis menuju `app:8080`.
@@ -555,8 +622,9 @@ tap-guru/
 
 ## 10. Security & Operational Checklist
 
-1.  **Audit Trail:** Setiap perubahan pada `school_settings` (data sekolah, geofence, jam kerja), pembuatan/penonaktifan user, dan persetujuan cuti wajib menulis record ke `audit_logs`.
-2.  **Rate Limiting:** Terapkan rate limit per IP/user pada endpoint `/auth/*` dan `/mobile/attendance/*` untuk mencegah brute-force dan spam request.
+1.  **Audit Trail:** Setiap perubahan pada `school_settings` (data sekolah, geofence, jam kerja), pembuatan/penonaktifan user, persetujuan cuti, dan pengiriman broadcast notifikasi wajib menulis record ke `audit_logs`.
+2.  **Rate Limiting:** Terapkan rate limit per IP/user pada endpoint `/auth/*`, `/mobile/attendance/*`, dan `/web/notifications/broadcast` untuk mencegah brute-force dan spam.
 3.  **File Upload Validation:** Validasi MIME type berdasarkan *magic bytes* sebelum menyimpan ke Object Storage: lampiran surat izin/sakit (JPEG, PNG, PDF; maks 5 MB) dan logo sekolah (JPEG, PNG; maks 2 MB).
 4.  **Idempotency:** Constraint `UNIQUE (user_id, attendance_date)` melindungi dari *double check-in* saat jaringan mobile tidak stabil.
-5.  **Backup:** Jadwalkan `pg_dump` harian terenkripsi untuk PostgreSQL dan versioning untuk bucket Object Storage.
+5.  **In-App Updater Integrity:** Pastikan Flutter In-App Updater hanya mengunduh APK dari domain resmi rilis GitHub (`github.com` / `objects.githubusercontent.com`) melalui HTTPS dan memverifikasi digest SHA-256 sebelum memicu installer Android.
+6.  **Backup:** Jadwalkan `pg_dump` harian terenkripsi untuk PostgreSQL dan versioning untuk bucket Object Storage.
