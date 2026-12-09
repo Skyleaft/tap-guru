@@ -25,16 +25,26 @@
                   | HTTPS (REST JSON)                          | HTTPS (REST JSON + SSE)
                   v                                            v
 +----------------------------------------------------------------------------------+
-|                        Reverse Proxy / API Gateway (Nginx / Caddy)               |
+|                 Reverse Proxy / TLS Termination (Nginx / Caddy)                  |
 +-----------------------------------------+----------------------------------------+
-                                          |
+                                          | HTTP (:8080)
                                           v
 +----------------------------------------------------------------------------------+
-|             Backend Service (Rust - Axum + Tokio | Vertical Slice)               |
-|  +---------------+  +---------------+  +---------------+  +-------------------+  |
-|  | auth          |  | attendance    |  | school_       |  | monitoring &      |  |
-|  | (OIDC/Argon2) |  | & leaves      |  | settings      |  | recap (SSE/Export)|  |
-|  +---------------+  +---------------+  +---------------+  +-------------------+  |
+|             Docker Container: tapguru-app (Single Image FE + BE)                 |
+|                                                                                  |
+|  +----------------------------------------------------------------------------+  |
+|  |       Backend Service (Rust - Axum + Tokio | Vertical Slice) [:8080]       |  |
+|  |  +-------------+  +-------------+  +-------------+  +-------------------+  |  |
+|  |  | auth        |  | attendance  |  | school_     |  | monitoring &      |  |  |
+|  |  | (OIDC/Argon)|  | & leaves    |  | settings    |  | recap (SSE/Export)|  |  |
+|  |  +-------------+  +-------------+  +-------------+  +-------------------+  |  |
+|  |  /api/v1/*  ---> Handled locally     | /* ---> Internal Proxy to Bun SSR   |  |
+|  +--+------------------------------------+---------------------------------+--+  |
+|                                                                            |     |
+|                                                                            v     |
+|  +----------------------------------------------------------------------------+  |
+|  |   Web Frontend SSR Runtime (Bun + SvelteKit 3 / svelte-adapter-bun) [:3000]|  |
+|  +----------------------------------------------------------------------------+  |
 +-------------------+---------------------------------------------+----------------+
                     | SeaORM (Postgres Pool)                      | S3 API
                     v                                             v
@@ -70,6 +80,7 @@ Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode d
 *   **Storage:** `aws-sdk-s3` atau `object_store` untuk lampiran surat izin/sakit dan logo sekolah.
 
 ### 2.2 Web Frontend (SvelteKit 3)
+*   **Runtime & Adapter:** `Bun` (1.x) sebagai package manager, bundler, dan runtime SSR produksi via `svelte-adapter-bun`.
 *   **Framework:** SvelteKit 3 (Svelte 5 runes `$state`, `$derived`, `$effect`).
 *   **UI Library:** `KTibow/m3-svelte` (Material Design 3 components, dynamic color tokens, elevation, typography).
 *   **Visual & Motion Design:** Ambient **Aurora Mesh Background** berbasis M3 dynamic color tokens (`primary`, `secondary`, `tertiary` containers) serta interaktivitas menggunakan **`svelte/animate`** (`flip`), **`svelte/transition`** (`fly`, `fade`, `scale`, `slide`), dan **`svelte/motion`** (`Spring`, `Tween`).
@@ -343,7 +354,8 @@ Seluruh validasi lokasi dan waktu dilakukan di **Backend Rust**.
 
 Prefix: `/api/v1`
 
-### 7.1 Auth
+### 7.1 Health & Auth
+*   `GET /health` — Readiness & Docker `HEALTHCHECK` (verifikasi koneksi PostgreSQL via SeaORM `db.ping()`).
 *   `POST /auth/sso/google` — Body: `{ id_token }` $\rightarrow$ Returns `{ access_token, refresh_token, user }`.
 *   `POST /auth/login` — Body: `{ email, password }` $\rightarrow$ Sets HttpOnly cookies / returns tokens.
 *   `POST /auth/refresh` — Rotasi token.
@@ -463,7 +475,85 @@ lib/
 
 ---
 
-## 9. Security & Operational Checklist
+## 9. Deployment & Containerization (Docker Single-Image)
+
+Seluruh Web Portal (**SvelteKit 3 + Bun**) dan Backend API (**Rust Axum + SeaORM**) dikemas menjadi **1 Docker image (`tapguru-app`)** untuk menyederhanakan deployment dan menjaga komunikasi FE–BE pada satu *origin*.
+
+### 9.1 Single-Image Runtime Architecture (`FE Bun + BE Rust`)
+*   **Dual-Process Container:** Di dalam 1 container berjalan dua proses ringan yang dikelola oleh `docker/entrypoint.sh` (dengan `tini` sebagai PID 1 dan forwarding sinyal `SIGTERM`/`SIGINT` untuk *graceful shutdown*):
+    1.  **Frontend SSR (`bun`):** Menjalankan output build `svelte-adapter-bun` (`bun run /app/fe/index.js`) pada loopback `127.0.0.1:3000`.
+    2.  **Backend API & Gateway (`tapguru-backend`):** Binary Rust Axum mendengarkan port publik container `:8080`.
+*   **Single-Origin Internal Routing:**
+    *   Request ke `/api/v1/*` (REST API & SSE `/realtime/attendance`) ditangani langsung oleh Axum.
+    *   Request lainnya (`/*`, halaman web & asset SvelteKit) diteruskan oleh Axum reverse-proxy internal ke `http://127.0.0.1:3000`.
+    *   Karena browser mengakses FE dan `/api/v1/*` melalui origin yang sama (`:8080`), cookie `HttpOnly; SameSite=Lax` dan `EventSource` SSE bekerja tanpa hambatan CORS.
+    *   Selama SSR, SvelteKit `load` functions memanggil API backend melalui loopback `http://127.0.0.1:8080/api/v1/*`.
+*   **Database Migration on Startup:** `tapguru-backend` dapat menjalankan `sea-orm-migration` (`Migrator::up`) secara otomatis sebelum bind port `:8080` (atau dikontrol via flag env `RUN_MIGRATIONS=true`).
+
+### 9.2 Multi-Stage `Dockerfile` Blueprint
+```dockerfile
+# Stage 1: Build Frontend (SvelteKit 3 + Bun)
+FROM oven/bun:1-alpine AS fe-builder
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY frontend/ ./
+RUN bun run build
+
+# Stage 2: Build Backend (Rust + cargo-chef cache)
+FROM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef
+WORKDIR /app/backend
+
+FROM chef AS planner
+COPY backend/ ./
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS be-builder
+COPY --from=planner /app/backend/recipe.json recipe.json
+RUN cargo chef cook --release --recipe-path recipe.json
+COPY backend/ ./
+RUN cargo build --release --bin tapguru-backend
+
+# Stage 3: Final Single Runtime Image (Bun + Rust Binary)
+FROM oven/bun:1-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home appuser
+
+WORKDIR /app
+COPY --from=be-builder /app/backend/target/release/tapguru-backend /app/tapguru-backend
+COPY --from=fe-builder /app/frontend/build /app/fe
+COPY docker/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && chown -R appuser:appuser /app
+
+USER appuser
+EXPOSE 8080
+ENV PORT=8080 FE_HOST=127.0.0.1 FE_PORT=3000 FE_INTERNAL_URL=http://127.0.0.1:3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/api/v1/health || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
+```
+
+### 9.3 Struktur Deployment & `docker-compose.yml`
+```text
+tap-guru/
+├── Dockerfile                 # Multi-stage single image (FE Bun + BE Rust)
+├── docker-compose.yml         # Stack: app, postgres, minio, caddy (opsional)
+├── docker/
+│   └── entrypoint.sh          # Start bun FE (:3000) & tapguru-backend (:8080) + signal trap
+├── backend/                   # Rust Vertical Slice + SeaORM
+└── frontend/                  # SvelteKit 3 + Bun (svelte-adapter-bun)
+```
+
+*   **Service `app`:** Menggunakan image `tapguru-app`, expose port `8080`, `depends_on: postgres (healthy), minio`, dengan environment `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, dan `RUN_MIGRATIONS=true`.
+*   **Service `postgres`:** `postgres:16-alpine` dengan named volume untuk persistensi data absensi & konfigurasi sekolah.
+*   **Service `minio`:** Object Storage S3-compatible untuk lampiran izin/sakit & logo sekolah (dapat diganti endpoint Cloudflare R2 di produksi).
+*   **Service `caddy` (opsional):** Reverse proxy eksternal untuk HTTPS/TLS otomatis menuju `app:8080`.
+
+---
+
+## 10. Security & Operational Checklist
 
 1.  **Audit Trail:** Setiap perubahan pada `school_settings` (data sekolah, geofence, jam kerja), pembuatan/penonaktifan user, dan persetujuan cuti wajib menulis record ke `audit_logs`.
 2.  **Rate Limiting:** Terapkan rate limit per IP/user pada endpoint `/auth/*` dan `/mobile/attendance/*` untuk mencegah brute-force dan spam request.
