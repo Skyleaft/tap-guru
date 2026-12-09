@@ -126,6 +126,13 @@ pub async fn login(
         state.config.access_token_ttl_secs,
     )?;
 
+    tracing::info!(
+        user_id = %user.id,
+        email = %user.email,
+        role = ?user.role,
+        "Web local login succeeded"
+    );
+
     let jar = jar
         .add(build_auth_cookie(
             ACCESS_COOKIE_NAME,
@@ -235,6 +242,8 @@ pub async fn refresh(
         &state.config.jwt_secret,
         state.config.access_token_ttl_secs,
     )?;
+
+    tracing::debug!(user_id = %user.id, "Refresh token rotated");
 
     let jar = jar
         .add(build_auth_cookie(

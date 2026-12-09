@@ -76,6 +76,14 @@ pub async fn review_leave(
 
     txn.commit().await?;
 
+    tracing::info!(
+        leave_id = %updated.id,
+        teacher_id = %teacher_id,
+        reviewer_id = %user.id,
+        status = ?updated.status,
+        "Leave request reviewed"
+    );
+
     if let Err(err) = send_leave_review_notification(
         &state,
         teacher_id,

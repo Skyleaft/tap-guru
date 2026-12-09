@@ -156,6 +156,8 @@ pub fn spawn_fcm_push(
             "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
         );
         let string_data = value_to_string_map(&data);
+        let mut sent_count = 0usize;
+        let mut failed_count = 0usize;
 
         for dt in tokens {
             let payload = json!({
@@ -184,15 +186,21 @@ pub fn spawn_fcm_push(
                 .await
             {
                 Ok(resp) if !resp.status().is_success() => {
+                    failed_count += 1;
                     let status = resp.status();
                     let body_txt = resp.text().await.unwrap_or_default();
                     tracing::warn!(%status, body = %body_txt, "FCM send returned non-2xx");
                 }
                 Err(err) => {
+                    failed_count += 1;
                     tracing::warn!(error = %err, "FCM send request failed");
                 }
-                _ => {}
+                _ => {
+                    sent_count += 1;
+                }
             }
         }
+
+        tracing::info!(sent_count, failed_count, "FCM push dispatch finished");
     });
 }

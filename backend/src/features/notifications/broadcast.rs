@@ -123,6 +123,13 @@ pub async fn send_broadcast(
     txn.commit().await?;
 
     let recipients_count = recipient_ids.len();
+    tracing::info!(
+        batch_id = %batch_id,
+        actor_id = %user.id,
+        recipients_count,
+        title = %title,
+        "Broadcast notification queued"
+    );
     spawn_fcm_push(
         state.clone(),
         recipient_ids,

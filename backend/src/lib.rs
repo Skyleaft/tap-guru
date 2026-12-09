@@ -6,6 +6,7 @@ pub mod shared;
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, Method},
+    middleware,
     routing::get,
     Json, Router,
 };
@@ -13,10 +14,10 @@ use serde_json::{json, Value};
 use tower_http::{
     compression::CompressionLayer,
     cors::CorsLayer,
-    trace::TraceLayer,
 };
 
 use crate::shared::error::AppError;
+use crate::shared::logging::request_logging_middleware;
 use crate::shared::proxy::proxy_to_frontend;
 use crate::shared::state::AppState;
 
@@ -62,7 +63,7 @@ pub fn build_app_router(state: AppState) -> Router {
         .fallback(proxy_to_frontend)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(request_logging_middleware))
         .layer(cors)
         .with_state(state)
 }

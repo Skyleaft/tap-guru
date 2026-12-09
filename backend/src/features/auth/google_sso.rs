@@ -100,6 +100,13 @@ pub async fn google_sso(
         state.config.access_token_ttl_secs,
     )?;
 
+    tracing::info!(
+        user_id = %user.id,
+        email = %user.email,
+        role = ?user.role,
+        "Google SSO login succeeded"
+    );
+
     Ok(Json(AuthResponse {
         access_token,
         refresh_token: raw_refresh,

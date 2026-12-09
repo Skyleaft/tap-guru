@@ -73,17 +73,61 @@ async fn ensure_bootstrap_admin(db: &sea_orm::DatabaseConnection, config: &AppCo
 
 #[tokio::main]
 async fn main() {
-    dotenvy::dotenv().ok();
-
-    tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "tapguru_backend=info,tower_http=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
+    let cwd_env_res = dotenvy::dotenv();
+    let manifest_env_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".env");
+    let manifest_env_res = dotenvy::from_path(&manifest_env_path);
+    let cwd_env_loaded = cwd_env_res.is_ok();
+    let manifest_env_loaded = manifest_env_res.is_ok();
     let config = AppConfig::from_env();
+
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "tapguru_backend=info,tower_http=warn,sqlx=warn".into());
+
+    if config.log_format == "json" {
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(tracing_subscriber::fmt::layer().json().flatten_event(true))
+            .init();
+    } else {
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_target(true)
+                    .compact(),
+            )
+            .init();
+    }
+
+    tracing::info!(
+        port = config.port,
+        log_format = %config.log_format,
+        cwd_env_loaded,
+        manifest_env_loaded,
+        run_migrations = config.run_migrations,
+        storage_mode = if config.s3_endpoint.is_some() { "s3" } else { "local" },
+        s3_endpoint = ?config.s3_endpoint,
+        s3_access_key_set = config.s3_access_key.is_some(),
+        s3_secret_key_set = config.s3_secret_key.is_some(),
+        fcm_enabled = config.fcm_service_account_json.is_some(),
+        google_domain = %config.google_allowed_domain,
+        operator_can_toggle_geofence = config.operator_can_toggle_geofence,
+        "Starting TapGuru backend"
+    );
+
+    if let Err(err) = &manifest_env_res {
+        if !err.not_found() {
+            tracing::warn!(path = %manifest_env_path.display(), error = %err, "Failed parsing manifest .env file");
+        }
+    }
+    if let Err(err) = &cwd_env_res {
+        if !err.not_found() {
+            tracing::warn!(error = %err, "Failed parsing CWD .env file");
+        }
+    }
+    if std::env::var("S3_ENDPOINT").is_ok_and(|v| v.trim().is_empty()) {
+        tracing::warn!("S3_ENDPOINT is set to an empty string in the shell/process environment; dotenvy will not override it");
+    }
 
     let mut opt = ConnectOptions::new(&config.database_url);
     opt.max_connections(20)
@@ -94,12 +138,14 @@ async fn main() {
     let db = Database::connect(opt)
         .await
         .expect("Failed to connect to PostgreSQL");
+    tracing::info!("PostgreSQL connection pool established");
 
     if config.run_migrations {
         tracing::info!("Running SeaORM database migrations...");
         Migrator::up(&db, None)
             .await
             .expect("Failed to run SeaORM migrations");
+        tracing::info!("SeaORM database migrations completed");
     }
 
     ensure_bootstrap_admin(&db, &config).await;
@@ -117,6 +163,33 @@ async fn main() {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await
     .expect("Axum server exited unexpectedly");
+
+    tracing::info!("TapGuru backend shut down cleanly");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install signal handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("Received Ctrl+C signal"),
+        _ = terminate => tracing::info!("Received SIGTERM signal"),
+    }
 }

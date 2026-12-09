@@ -39,6 +39,15 @@ async fn export_recap(
     .await?;
 
     let fmt = params.format.trim().to_lowercase();
+    tracing::info!(
+        user_id = %user.id,
+        format = %fmt,
+        start_date = %params.start_date,
+        end_date = %params.end_date,
+        summary_rows = recap.summary.len(),
+        daily_rows = recap.daily.len(),
+        "Generating recap export"
+    );
     match fmt.as_str() {
         "xlsx" => {
             let bytes = render_recap_xlsx(&settings, &recap)?;

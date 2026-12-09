@@ -3,6 +3,7 @@ use std::env;
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub port: u16,
+    pub log_format: String,
     pub database_url: String,
     pub run_migrations: bool,
     pub jwt_secret: String,
@@ -36,6 +37,11 @@ impl AppConfig {
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8080);
+
+        let log_format = env::var("LOG_FORMAT")
+            .unwrap_or_else(|_| "pretty".to_string())
+            .trim()
+            .to_lowercase();
 
         let database_url = env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://tapguru:tapguru@localhost:5432/tapguru".to_string());
@@ -122,6 +128,7 @@ impl AppConfig {
 
         Self {
             port,
+            log_format,
             database_url,
             run_migrations,
             jwt_secret,

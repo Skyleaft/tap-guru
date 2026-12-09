@@ -93,7 +93,14 @@ impl IntoResponse for AppError {
                 code,
                 message,
                 details,
-            } => (status, code, message, details),
+            } => {
+                if status.is_server_error() {
+                    tracing::error!(status = status.as_u16(), code = %code, message = %message, details = ?details, "Server error response");
+                } else {
+                    tracing::warn!(status = status.as_u16(), code = %code, message = %message, details = ?details, "Rejected request");
+                }
+                (status, code, message, details)
+            }
             AppError::Db(err) => {
                 tracing::error!(error = ?err, "Database error");
                 (

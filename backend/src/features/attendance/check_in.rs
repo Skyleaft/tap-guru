@@ -85,6 +85,16 @@ pub async fn check_in(
         }
     };
 
+    tracing::info!(
+        user_id = %user.id,
+        attendance_id = %inserted.id,
+        status = ?inserted.status,
+        late_minutes = inserted.late_minutes,
+        distance_m = ?inserted.check_in_distance_m,
+        geofence_bypassed = inserted.geofence_bypassed,
+        "Teacher check-in recorded"
+    );
+
     let _ = state.sse_tx.send(AttendanceEvent {
         event_type: "CHECK_IN".to_string(),
         user_id: user.id,

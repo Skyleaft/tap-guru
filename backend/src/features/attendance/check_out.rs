@@ -63,6 +63,14 @@ pub async fn check_out(
 
     let updated = active.update(&state.db).await?;
 
+    tracing::info!(
+        user_id = %user.id,
+        attendance_id = %updated.id,
+        distance_m = ?updated.check_out_distance_m,
+        geofence_bypassed = updated.geofence_bypassed,
+        "Teacher check-out recorded"
+    );
+
     let _ = state.sse_tx.send(AttendanceEvent {
         event_type: "CHECK_OUT".to_string(),
         user_id: user.id,
