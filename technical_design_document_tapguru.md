@@ -1,0 +1,459 @@
+# Technical Design Document: TapGuru
+
+**Versi:** 1.0  
+**Tanggal:** 9 Desember 2026  
+**Status:** Draft / Ready for Implementation  
+**Target Sistem:** Aplikasi Absensi Sekolah Dasar (Web Portal & Mobile App)
+
+---
+
+## 1. System Overview & Architecture
+
+**TapGuru** adalah sistem manajemen kehadiran guru yang memisahkan pengalaman operasional antara **Mobile App** (khusus guru) dan **Web Portal** (khusus Operator, Kepala Sekolah, dan Admin), dihubungkan oleh satu **Rust Backend API** terpusat.
+
+### 1.1 High-Level Architecture
+
+```text
++-----------------------------------+       +--------------------------------------+
+|   Mobile App (Flutter)            |       |   Web Portal (SvelteKit 3)           |
+|   UI: material_3_expressive       |       |   UI: KTibow/m3-svelte               |
+|   Role: GURU                      |       |   Role: OPERATOR, KEPSEK, ADMIN      |
+|   - Check-in / Check-out (GPS)    |       |   - Realtime Monitoring (SSE)        |
+|   - Attendance Logs               |       |   - Recap & Export (XLSX / PDF)      |
+|   - Leave Requests (Cuti/Izin/Skt)|       |   - User Management & Approvals      |
++-----------------+-----------------+       +------------------+-------------------+
+                  | HTTPS (REST JSON)                          | HTTPS (REST JSON + SSE)
+                  v                                            v
++----------------------------------------------------------------------------------+
+|                        Reverse Proxy / API Gateway (Nginx / Caddy)               |
++-----------------------------------------+----------------------------------------+
+                                          |
+                                          v
++----------------------------------------------------------------------------------+
+|             Backend Service (Rust - Axum + Tokio | Vertical Slice)               |
+|  +---------------+  +---------------+  +---------------+  +-------------------+  |
+|  | auth          |  | attendance    |  | school_       |  | monitoring &      |  |
+|  | (OIDC/Argon2) |  | & leaves      |  | settings      |  | recap (SSE/Export)|  |
+|  +---------------+  +---------------+  +---------------+  +-------------------+  |
++-------------------+---------------------------------------------+----------------+
+                    | SeaORM (Postgres Pool)                      | S3 API
+                    v                                             v
+     +------------------------------+              +-----------------------------+
+     |   PostgreSQL 16+             |              |   Object Storage            |
+     |   (Primary Relational DB)    |              |   (MinIO / Cloudflare R2)   |
+     +------------------------------+              +-----------------------------+
+```
+
+### 1.2 Backend Architecture: Vertical Slice Architecture (VSA)
+
+Backend Rust disusun menggunakan **Vertical Slice Architecture**, di mana kode diorganisasi berdasarkan **fitur/use-case bisnis** (`features/*`), bukan lapisan teknis horizontal (`controllers`, `services`, `repositories`).
+
+*   **Self-Contained Feature Slices:** Setiap fitur (misal `auth`, `attendance`, `school_settings`, `leaves`, `monitoring`, `recap`, `users`) berada dalam modulnya sendiri yang berisi Axum route/handler, request/response DTO, validasi input, aturan bisnis, serta kueri SeaORM spesifik untuk fitur tersebut.
+*   **Low Coupling, High Cohesion:** Perubahan pada satu fitur (misal penambahan kolom data sekolah di `school_settings`) terisolasi di dalam slice tersebut tanpa menyentuh lapisan abstraksi repository global.
+*   **Thin Shared Kernel (`shared/` & `db/`):** Hanya komponen lintas-fitur yang diletakkan di shared layer:
+    *   `db/`: SeaORM generated `entities/` (representasi tabel & relasi) dan `migration/` (`sea-orm-migration`).
+    *   `shared/`: `AppState` (`DatabaseConnection`, `broadcast::Sender`, S3 client, konfigurasi), middleware/extractor RBAC (`RequireRole`, `CurrentUser`), `AppError`, serta utilitas umum (`geo`, `timezone`, `audit`).
+
+---
+
+## 2. Tech Stack & Key Dependencies
+
+### 2.1 Backend (Rust)
+*   **Runtime & Web Framework:** `tokio`, `axum` (0.8+), `tower-http` (CORS, tracing, compression, request limits).
+*   **Architecture Pattern:** Vertical Slice Architecture (`features/*` berbasis use-case + `shared/` kernel).
+*   **Database & ORM:** `sea-orm` (async ORM berbasis `sqlx-postgres` + `runtime-tokio-rustls` untuk `Entity`, `ActiveModel`, dan type-safe query builder) serta `sea-orm-migration` (versioned schema migrations & seeding).
+*   **Auth & Security:** `jsonwebtoken`, `argon2`, `reqwest` (verifikasi Google JWKS), `uuid` (v7 untuk sortable ID).
+*   **Validation:** `validator` atau validasi eksplisit per slice DTO.
+*   **Time & Timezone:** `chrono`, `chrono-tz` (penanganan zona waktu sekolah, misal `Asia/Jakarta`).
+*   **Realtime:** `tokio::sync::broadcast` (single-instance) atau Redis Pub/Sub (multi-instance) + `axum::response::sse`.
+*   **Export Laporan:** `rust_xlsxwriter` (Excel `.xlsx`), `typst` / `genpdf` / `printpdf` (PDF resmi sekolah dengan kop data sekolah).
+*   **Storage:** `aws-sdk-s3` atau `object_store` untuk lampiran surat izin/sakit dan logo sekolah.
+
+### 2.2 Web Frontend (SvelteKit 3)
+*   **Framework:** SvelteKit 3 (Svelte 5 runes `$state`, `$derived`, `$effect`).
+*   **UI Library:** `KTibow/m3-svelte` (Material Design 3 components, dynamic color tokens, elevation, typography).
+*   **State & Data Fetching:** Native `fetch` via SvelteKit `load` functions + `EventSource` untuk SSE realtime monitoring.
+*   **Validation:** `zod` / `valibot`.
+
+### 2.3 Mobile App (Flutter)
+*   **Framework:** Flutter (Dart 3+).
+*   **UI Library:** `material_3_expressive` (Material 3 Expressive widgets, motion, dan theming).
+*   **Auth:** `google_sign_in`, `flutter_secure_storage`.
+*   **Location & Security:** `geolocator`, `safe_device` / pengecekan `Position.isMocked`.
+*   **Networking & State:** `dio` (dengan interceptor refresh token), `riverpod` atau `bloc`.
+*   **Media:** `image_picker`, `file_picker` (untuk upload surat dokter/izin).
+
+---
+
+## 3. Role-Based Access Control (RBAC)
+
+Otorisasi ditegakkan di backend melalui Axum middleware/extractor `RequireRole`.
+
+| Resource / Action | `GURU` | `OPERATOR` | `KEPALA_SEKOLAH` | `ADMIN` |
+| :--- | :---: | :---: | :---: | :---: |
+| Mobile: Check-in / Check-out | Allow | Deny* | Deny* | Deny* |
+| Mobile: Own Attendance Logs | Allow | Deny* | Deny* | Deny* |
+| Mobile: Create & View Own Leaves | Allow | Deny* | Deny* | Deny* |
+| Web: Realtime Monitoring (SSE) | Deny | Allow | Allow | Allow |
+| Web: Recap & Export (XLSX/PDF) | Deny | Allow | Allow | Allow |
+| Web: CRUD Users (`role = GURU`) | Deny | Allow | Deny | Allow |
+| Web: CRUD Users (All Roles) | Deny | Deny | Deny | Allow |
+| Web: Approve/Reject Leave Requests | Deny | Read-Only | Allow | Allow |
+| Web: Manage School Profile & Data | Deny | Allow | Read-Only | Allow |
+| Web: Manage Work Hours & Holidays | Deny | Allow | Read-Only | Allow |
+| Web: Toggle Lock Location & Geofence | Deny | Configurable** | Read-Only | Allow |
+| Web: View Audit Logs | Deny | Deny | Deny | Allow |
+| Mobile: View School Profile | Allow | Allow* | Allow* | Allow* |
+
+*\*Flag opsional `can_attend: bool` pada tabel `users` dapat diaktifkan jika Operator/Kepsek juga wajib absen di mobile.*  
+*\*\*Hak Operator mengubah geofence dapat dikontrol via flag konfigurasi sistem.*
+
+---
+
+## 4. Authentication & Google OIDC SSO (`@guru.sd.belajar.id`)
+
+### 4.1 Alur Auto-Provisioning (JIT) SSO
+1.  Flutter memanggil Google Sign-In SDK dan memperoleh `id_token`.
+2.  Flutter mengirim `POST /api/v1/auth/sso/google` dengan payload `{ "id_token": "..." }`.
+3.  Backend Rust mengambil Google JWKS (di-cache di memori) dan memverifikasi:
+    *   Signature RSA valid & `aud` cocok dengan Google Client ID aplikasi.
+    *   `exp` belum kedaluwarsa.
+    *   `email_verified == true`.
+    *   `email` berakhiran `@guru.sd.belajar.id` (case-insensitive).
+    *   Klaim `hd` (hosted domain) cocok dengan domain `belajar.id` yang diizinkan.
+4.  **Resolusi User (Transactional):**
+    *   Cari user berdasarkan `google_sub`. Jika ada, lanjut ke langkah 5.
+    *   Jika tidak ada, cari berdasarkan `email`.
+        *   **Jika ditemukan (sudah didaftarkan Operator):** Update `google_sub = sub`, `auth_provider = 'GOOGLE_SSO'`.
+        *   **Jika tidak ditemukan:** `INSERT` user baru dengan `role = 'GURU'`, `is_active = true`, `google_sub = sub`, `full_name = name`, `email = email`.
+5.  Cek `is_active == true`. Jika `false`, kembalikan `403 ACCOUNT_INACTIVE`.
+6.  Terbitkan **Access Token (JWT, TTL 15 menit)** dan **Refresh Token (opaque random 64-byte, TTL 30 hari, disimpan hash SHA-256 di DB)**.
+
+### 4.2 Login Web (Email & Password)
+*   Digunakan oleh `ADMIN`, `OPERATOR`, dan `KEPALA_SEKOLAH`.
+*   Password di-hash menggunakan **Argon2id**.
+*   Token untuk Web dikirim melalui cookie `HttpOnly; Secure; SameSite=Lax` untuk mitigasi XSS.
+
+---
+
+## 5. Database Schema (PostgreSQL & SeaORM Migrations)
+
+Skema dikelola melalui **`sea-orm-migration`** dan dipetakan menjadi SeaORM `Entity` / `ActiveModel` (`sea-orm-cli generate entity`). Row awal `school_settings` (`id = 1`) dibuat otomatis melalui *seed migration*.
+
+```sql
+-- Enums
+CREATE TYPE user_role AS ENUM ('GURU', 'OPERATOR', 'KEPALA_SEKOLAH', 'ADMIN');
+CREATE TYPE auth_provider AS ENUM ('LOCAL', 'GOOGLE_SSO');
+CREATE TYPE attendance_status AS ENUM ('HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'CUTI', 'ALPHA');
+CREATE TYPE leave_type AS ENUM ('CUTI', 'IZIN', 'SAKIT');
+CREATE TYPE leave_status AS ENUM ('PENDING', 'APPROVED', 'REJECTED');
+
+-- 1. Users
+CREATE TABLE users (
+    id UUID PRIMARY KEY,
+    nip VARCHAR(30) UNIQUE,
+    full_name VARCHAR(150) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password_hash TEXT,
+    google_sub VARCHAR(255) UNIQUE,
+    auth_provider auth_provider NOT NULL DEFAULT 'GOOGLE_SSO',
+    role user_role NOT NULL DEFAULT 'GURU',
+    can_attend BOOLEAN NOT NULL DEFAULT TRUE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by UUID REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_users_role_active ON users(role, is_active);
+
+-- 2. School Settings (Singleton Row id = 1)
+CREATE TABLE school_settings (
+    id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    -- Identitas & Data Sekolah
+    school_name VARCHAR(200) NOT NULL,
+    npsn VARCHAR(20),
+    accreditation VARCHAR(10),
+    address TEXT NOT NULL DEFAULT '',
+    city VARCHAR(100) NOT NULL DEFAULT '',
+    province VARCHAR(100) NOT NULL DEFAULT '',
+    postal_code VARCHAR(10),
+    phone VARCHAR(30),
+    email VARCHAR(255),
+    website VARCHAR(255),
+    principal_name VARCHAR(150),
+    principal_nip VARCHAR(30),
+    logo_key TEXT,
+    -- Konfigurasi Geofence & Jam Kerja
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    radius_meters INTEGER NOT NULL DEFAULT 100 CHECK (radius_meters > 0),
+    geofence_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    check_in_start TIME NOT NULL DEFAULT '06:00:00',
+    check_in_deadline TIME NOT NULL DEFAULT '07:15:00',
+    check_out_start TIME NOT NULL DEFAULT '14:00:00',
+    timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    updated_by UUID REFERENCES users(id),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. Attendances
+CREATE TABLE attendances (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id),
+    attendance_date DATE NOT NULL,
+    check_in_at TIMESTAMPTZ,
+    check_out_at TIMESTAMPTZ,
+    check_in_lat DOUBLE PRECISION,
+    check_in_lng DOUBLE PRECISION,
+    check_in_distance_m DOUBLE PRECISION,
+    check_out_lat DOUBLE PRECISION,
+    check_out_lng DOUBLE PRECISION,
+    check_out_distance_m DOUBLE PRECISION,
+    status attendance_status NOT NULL,
+    late_minutes INTEGER NOT NULL DEFAULT 0,
+    geofence_bypassed BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_user_attendance_date UNIQUE (user_id, attendance_date)
+);
+CREATE INDEX idx_attendances_date_status ON attendances(attendance_date, status);
+CREATE INDEX idx_attendances_user_date ON attendances(user_id, attendance_date DESC);
+
+-- 4. Leave Requests
+CREATE TABLE leave_requests (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id),
+    leave_type leave_type NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL CHECK (end_date >= start_date),
+    reason TEXT NOT NULL,
+    attachment_key TEXT,
+    status leave_status NOT NULL DEFAULT 'PENDING',
+    reviewed_by UUID REFERENCES users(id),
+    review_note TEXT,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_leaves_user_dates ON leave_requests(user_id, start_date, end_date);
+CREATE INDEX idx_leaves_status ON leave_requests(status);
+
+-- 5. Holidays
+CREATE TABLE holidays (
+    id UUID PRIMARY KEY,
+    holiday_date DATE NOT NULL UNIQUE,
+    description VARCHAR(200) NOT NULL,
+    created_by UUID REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. Refresh Tokens
+CREATE TABLE refresh_tokens (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    device_info VARCHAR(255),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_refresh_tokens_user ON refresh_tokens(user_id);
+
+-- 7. Audit Logs
+CREATE TABLE audit_logs (
+    id UUID PRIMARY KEY,
+    actor_id UUID REFERENCES users(id),
+    action VARCHAR(100) NOT NULL,
+    target_type VARCHAR(50),
+    target_id UUID,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at DESC);
+```
+
+---
+
+## 6. Core Technical Flows
+
+### 6.1 Geofencing & Lock Location Validation
+Seluruh validasi lokasi dan waktu dilakukan di **Backend Rust**.
+
+1.  Ambil konfigurasi `school_settings`.
+2.  Konversi `Utc::now()` ke `school_settings.timezone` untuk menentukan `attendance_date` dan waktu lokal saat ini.
+3.  Jika `geofence_enabled == true`:
+    *   Tolak jika `is_mock_location == true` (`403 MOCK_LOCATION_DETECTED`).
+    *   Tolak jika `accuracy_meters > 100.0` (`400 LOW_GPS_ACCURACY`).
+    *   Hitung jarak $d$ antara koordinat guru $(\phi_1, \lambda_1)$ dan sekolah $(\phi_2, \lambda_2)$ menggunakan rumus **Haversine** dengan radius bumi $R = 6\,371\,000\text{ m}$:
+        $$a = \sin^2\left(\frac{\Delta\phi}{2}\right) + \cos(\phi_1)\cos(\phi_2)\sin^2\left(\frac{\Delta\lambda}{2}\right)$$
+        $$d = 2R \cdot \operatorname{atan2}\left(\sqrt{a}, \sqrt{1 - a}\right)$$
+    *   Jika $d > \text{radius\_meters}$, tolak dengan `400 OUT_OF_RANGE` beserta nilai jarak aktual.
+4.  Jika `geofence_enabled == false`:
+    *   Lewati pengecekan radius. Set `geofence_bypassed = true`.
+5.  Hitung keterlambatan: jika waktu check-in lokal melebihi `check_in_deadline`, set `status = 'TERLAMBAT'` dan `late_minutes = diff_minutes`, selain itu `status = 'HADIR'`.
+6.  Simpan ke `attendances`, lalu broadcast event ke SSE channel.
+
+### 6.2 Realtime Monitoring (SSE)
+*   Backend menyimpan `tokio::sync::broadcast::Sender<AttendanceEvent>` di `AppState`.
+*   Endpoint `GET /api/v1/realtime/attendance` mengembalikan `Sse<impl Stream<Item = Result<Event, Infallible>>>` dengan `KeepAlive` setiap 15 detik.
+*   Payload event JSON:
+    ```json
+    {
+      "event_type": "CHECK_IN",
+      "user_id": "0193...",
+      "full_name": "Budi Santoso, S.Pd",
+      "status": "HADIR",
+      "timestamp": "2026-12-09T06:55:12+07:00",
+      "late_minutes": 0,
+      "geofence_bypassed": false
+    }
+    ```
+*   Di SvelteKit, saat `EventSource` terputus dan tersambung ulang, klien otomatis melakukan *re-fetch* `GET /api/v1/web/monitoring/today` agar state KPI dan tabel tetap sinkron.
+
+### 6.3 Recap & Export Engine
+*   Kueri recap dijalankan melalui SeaORM `FromQueryResult` dengan `Statement::from_sql_and_values` menggunakan PostgreSQL CTE `generate_series(start_date, end_date, '1 day')` untuk membangkitkan kalender kerja efektif:
+    *   Kecualikan akhir pekan (`EXTRACT(ISODOW FROM d) IN (6, 7)`) dan tanggal yang ada di tabel `holidays`.
+    *   `LEFT JOIN` dengan `attendances` berdasarkan `(user_id, d)`.
+    *   `LEFT JOIN` dengan `leave_requests` dimana `status = 'APPROVED'` dan `d BETWEEN start_date AND end_date`.
+    *   Prioritas status harian: `attendances.status` $\rightarrow$ `leave_requests.leave_type` $\rightarrow$ `'ALPHA'` (jika tanggal sudah lewat).
+*   Export `.xlsx` dibuat di memori menggunakan `rust_xlsxwriter` (2 sheet: `Ringkasan` dan `Detail Harian`) dan dikirim dengan header `Content-Disposition: attachment`.
+*   Export `.pdf` dan header `.xlsx` otomatis mengambil data sekolah dari `school_settings` (`school_name`, `npsn`, `address`, `city`, `logo_key`, `principal_name`, `principal_nip`) untuk menyusun **Kop Surat Sekolah** dan **Blok Tanda Tangan Kepala Sekolah**.
+
+### 6.4 Manajemen Data & Pengaturan Sekolah (`school_settings`)
+*   Slice `features/school_settings` mengelola singleton configuration (`id = 1`) yang dikelompokkan menjadi tiga sub-domain operasional:
+    1.  **Data & Profil Sekolah:** Nama sekolah, NPSN, akreditasi, alamat lengkap, kota/kabupaten, provinsi, kode pos, kontak (telepon, email, website), nama & NIP Kepala Sekolah, serta upload logo sekolah.
+    2.  **Geofence & Lock Location:** Koordinat titik sekolah (`latitude`, `longitude`), `radius_meters`, dan toggle `geofence_enabled`.
+    3.  **Jam Kerja & Kalender Libur:** `check_in_start`, `check_in_deadline`, `check_out_start`, `timezone`, serta manajemen tabel `holidays`.
+*   Setiap pembaruan pada `school_settings` dilakukan melalui SeaORM `ActiveModel` dalam transaksi bersama pencatatan ke `audit_logs` (menyimpan *before/after snapshot* pada kolom `metadata` JSONB).
+*   Upload logo sekolah divalidasi (MIME type PNG/JPEG via *magic bytes*, maks 2 MB) dan disimpan ke Object Storage; jika sudah ada `logo_key` sebelumnya, file lama dihapus secara asinkron.
+
+---
+
+## 7. API Specification
+
+Prefix: `/api/v1`
+
+### 7.1 Auth
+*   `POST /auth/sso/google` — Body: `{ id_token }` $\rightarrow$ Returns `{ access_token, refresh_token, user }`.
+*   `POST /auth/login` — Body: `{ email, password }` $\rightarrow$ Sets HttpOnly cookies / returns tokens.
+*   `POST /auth/refresh` — Rotasi token.
+*   `POST /auth/logout` — Revoke refresh token.
+
+### 7.2 Mobile (`role = GURU` atau `can_attend = true`)
+*   `GET /mobile/school` — Profil ringkas sekolah (`school_name`, `npsn`, `address`, `logo_url`, jam kerja, `timezone`).
+*   `GET /mobile/attendance/today` — Status absen hari ini + `{ geofence_enabled, school_lat, school_lng, radius_meters }`.
+*   `POST /mobile/attendance/check-in` — Body: `{ latitude, longitude, accuracy_meters, is_mock_location }`.
+*   `POST /mobile/attendance/check-out` — Body: `{ latitude, longitude, accuracy_meters, is_mock_location }`.
+*   `GET /mobile/attendance/logs?month=12&year=2026` — Summary & list kehadiran bulanan.
+*   `POST /mobile/leaves` — `multipart/form-data` (`leave_type`, `start_date`, `end_date`, `reason`, `attachment`).
+*   `GET /mobile/leaves` — Daftar pengajuan milik sendiri.
+
+### 7.3 Web (`OPERATOR`, `KEPALA_SEKOLAH`, `ADMIN`)
+*   `GET /realtime/attendance` — SSE stream.
+*   `GET /web/monitoring/today` — KPI summary + list kehadiran hari ini + status `geofence_enabled`.
+*   `GET /web/recap?start_date=...&end_date=...&user_id=...` — Data tabel recap.
+*   `GET /web/recap/export?format=xlsx|pdf&start_date=...&end_date=...` — Unduh file laporan.
+*   `GET /web/users` | `POST /web/users` | `PATCH /web/users/{id}` — Manajemen akun (Operator dibatasi hanya `role = GURU`).
+*   `GET /web/leaves?status=PENDING` — Daftar pengajuan cuti/izin/sakit.
+*   `PATCH /web/leaves/{id}/review` — Body: `{ status: "APPROVED" | "REJECTED", review_note }` (`KEPALA_SEKOLAH`, `ADMIN`).
+*   `GET /web/settings` — Mengambil seluruh konfigurasi & data sekolah (`profile`, `geofence`, `schedule`).
+*   `PUT /web/settings/school` — Update data profil & identitas sekolah (`school_name`, `npsn`, `accreditation`, `address`, `city`, `province`, `postal_code`, `phone`, `email`, `website`, `principal_name`, `principal_nip`).
+*   `POST /web/settings/school/logo` — Upload/ganti logo sekolah (`multipart/form-data`, PNG/JPEG, maks 2 MB).
+*   `PUT /web/settings/geofence` — Konfigurasi koordinat, `radius_meters`, dan toggle `geofence_enabled` (Lock Location).
+*   `PUT /web/settings/schedule` — Konfigurasi jam kerja (`check_in_start`, `check_in_deadline`, `check_out_start`) dan `timezone`.
+*   `GET /web/holidays` | `POST /web/holidays` | `DELETE /web/holidays/{id}` — Manajemen hari libur.
+
+### 7.4 Standard Error Response
+```json
+{
+  "error": {
+    "code": "OUT_OF_RANGE",
+    "message": "Anda berada di luar radius lokasi sekolah (jarak: 245m, maks: 100m).",
+    "details": {
+      "distance_meters": 245.4,
+      "max_radius_meters": 100
+    }
+  }
+}
+```
+
+---
+
+## 8. Project Structure (Backend, Web & Mobile)
+
+### 8.1 Backend Service (Rust - Vertical Slice Architecture + SeaORM)
+```text
+backend/
+├── migration/                       # sea-orm-migration (DDL & seed school_settings)
+│   └── src/
+│       ├── lib.rs
+│       └── m20261209_000001_init_schema.rs
+└── src/
+    ├── main.rs                      # Bootstrap Tokio, DB pool, router assembly
+    ├── config.rs                    # Env & app configuration
+    ├── db/
+    │   └── entities/                # SeaORM generated Entity & Model structs
+    ├── shared/
+    │   ├── state.rs                 # AppState (DatabaseConnection, SSE tx, S3, JWKS cache)
+    │   ├── auth.rs                  # JWT claims, CurrentUser, RequireRole extractor
+    │   ├── error.rs                 # AppError -> Standard Error JSON response
+    │   ├── geo.rs                   # Haversine distance calculator
+    │   ├── storage.rs               # S3/R2 upload & validation helper
+    │   └── audit.rs                 # Audit log writer helper (SeaORM ActiveModel)
+    └── features/                    # Vertical Slices (handler + DTO + logic + SeaORM query)
+        ├── auth/                    # Google OIDC SSO, login, refresh, logout
+        ├── attendance/              # Check-in, check-out, today, monthly logs
+        ├── leaves/                  # Submit leave, list leaves, review approval
+        ├── monitoring/              # Realtime SSE stream & today KPI summary
+        ├── recap/                   # CTE recap query & XLSX/PDF export (+ kop sekolah)
+        ├── users/                   # User CRUD & role management
+        └── school_settings/         # Profil/data sekolah, logo, geofence, schedule, holidays
+            ├── mod.rs               # Sub-router (/web/settings/*, /web/holidays/*, /mobile/school)
+            ├── get_settings.rs      # Query profil, geofence, schedule
+            ├── update_school.rs     # Update data sekolah + upload logo
+            ├── update_geofence.rs   # Update koordinat & Lock Location
+            ├── update_schedule.rs   # Update jam kerja & timezone
+            └── holidays.rs          # CRUD hari libur
+```
+
+### 8.2 Web Portal (SvelteKit 3 + `KTibow/m3-svelte`)
+```text
+src/
+├── lib/
+│   ├── api/           # Typed API client & SSE wrapper
+│   ├── components/    # M3 Cards, DataTable, GeofenceBadge, LeaveDialog
+│   └── stores/        # Realtime monitoring state (Svelte 5 runes)
+├── routes/
+│   ├── login/
+│   ├── (app)/
+│   │   ├── +layout.svelte     # M3 NavigationRail / Drawer berbasis role (+ identitas sekolah)
+│   │   ├── monitoring/        # Realtime dashboard
+│   │   ├── recap/             # Filter recap & tombol export XLSX/PDF
+│   │   ├── leaves/            # Persetujuan cuti/izin/sakit
+│   │   ├── users/             # Manajemen akun
+│   │   └── settings/          # Tab: Data Sekolah & Logo, Geofence & Map Picker, Jam Kerja, Hari Libur
+```
+
+### 8.3 Mobile App (Flutter + `material_3_expressive`)
+```text
+lib/
+├── core/
+│   ├── network/       # Dio client + JWT refresh interceptor
+│   ├── location/      # Geolocator service + mock detection
+│   └── theme/         # Material 3 Expressive ThemeData
+├── features/
+│   ├── auth/          # Google Sign-In (@guru.sd.belajar.id)
+│   ├── attendance/    # Tab 1: Check-in/Check-out + indikator jarak
+│   ├── logs/          # Tab 2: Riwayat kehadiran bulanan
+│   └── leaves/        # Tab 3: Form & status pengajuan cuti/izin/sakit
+└── main.dart          # Bottom NavigationBar (3 tab eksklusif)
+```
+
+---
+
+## 9. Security & Operational Checklist
+
+1.  **Audit Trail:** Setiap perubahan pada `school_settings` (data sekolah, geofence, jam kerja), pembuatan/penonaktifan user, dan persetujuan cuti wajib menulis record ke `audit_logs`.
+2.  **Rate Limiting:** Terapkan rate limit per IP/user pada endpoint `/auth/*` dan `/mobile/attendance/*` untuk mencegah brute-force dan spam request.
+3.  **File Upload Validation:** Validasi MIME type berdasarkan *magic bytes* sebelum menyimpan ke Object Storage: lampiran surat izin/sakit (JPEG, PNG, PDF; maks 5 MB) dan logo sekolah (JPEG, PNG; maks 2 MB).
+4.  **Idempotency:** Constraint `UNIQUE (user_id, attendance_date)` melindungi dari *double check-in* saat jaringan mobile tidak stabil.
+5.  **Backup:** Jadwalkan `pg_dump` harian terenkripsi untuk PostgreSQL dan versioning untuk bucket Object Storage.
