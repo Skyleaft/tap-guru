@@ -1,0 +1,97 @@
+@import "m3-svelte/etc/styles.css";
+@import "m3-svelte/etc/recommended-styles.css";
+@import "m3-svelte/etc/livetheme/expressive2025.css";
+
+@function --m3-density(--size) {
+	result: var(--size);
+}
+
+:root {
+	color-scheme: light dark;
+	--m3v-source: #1b6b52;
+	--m3-font: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+	/* M3 scheme aliases for Aurora Mesh Background */
+	--m3-scheme-primary-container: var(--m3c-primary-container);
+	--m3-scheme-secondary-container: var(--m3c-secondary-container);
+	--m3-scheme-tertiary-container: var(--m3c-tertiary-container);
+}
+
+:root {
+	@apply --m3-body-large;
+	background-color: var(--m3c-surface);
+	color: var(--m3c-on-surface);
+	font-family: var(--m3-font);
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	overflow-x: hidden;
+}
+
+.glass-surface {
+	background-color: color-mix(in srgb, var(--m3c-surface-container-low) 82%, transparent);
+	backdrop-filter: blur(18px) saturate(140%);
+	-webkit-backdrop-filter: blur(18px) saturate(140%);
+	border: 1px solid color-mix(in srgb, var(--m3c-outline-variant) 55%, transparent);
+	border-radius: 24px;
+}
+
+.status-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 12px;
+	border-radius: 999px;
+	font-size: 0.78rem;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
+.status-hadir {
+	background: color-mix(in srgb, #16a34a 18%, transparent);
+	color: light-dark(#15803d, #86efac);
+}
+
+.status-terlambat {
+	background: color-mix(in srgb, #f59e0b 20%, transparent);
+	color: light-dark(#b45309, #fde68a);
+}
+
+.status-izin,
+.status-cuti,
+.status-sakit {
+	background: color-mix(in srgb, var(--m3c-tertiary-container) 75%, transparent);
+	color: var(--m3c-on-tertiary-container);
+}
+
+.status-alpha,
+.status-rejected {
+	background: var(--m3c-error-container);
+	color: var(--m3c-on-error-container);
+}
+
+.status-pending {
+	background: var(--m3c-secondary-container);
+	color: var(--m3c-on-secondary-container);
+}
+
+.status-belum {
+	background: var(--m3c-surface-container-high);
+	color: var(--m3c-on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}

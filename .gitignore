@@ -1,0 +1,20 @@
+# Rust
+backend/target/
+**/*.rs.bk
+
+# Frontend (Bun / SvelteKit)
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/
+
+# Flutter / Dart
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/.packages
+
+# Local storage & env
+.env
+storage/
+*.log

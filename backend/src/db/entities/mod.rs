@@ -1,0 +1,10 @@
+pub mod attendances;
+pub mod audit_logs;
+pub mod device_tokens;
+pub mod holidays;
+pub mod leave_requests;
+pub mod notifications;
+pub mod refresh_tokens;
+pub mod school_settings;
+pub mod sea_orm_active_enums;
+pub mod users;

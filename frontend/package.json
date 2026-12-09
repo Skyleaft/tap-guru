@@ -1,0 +1,27 @@
+{
+  "name": "tapguru-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build",
+    "preview": "bun run build/index.js",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@ktibow/iconset-material-symbols": "^0.0.1764827375",
+    "@sveltejs/adapter-bun": "^1.0.3",
+    "@sveltejs/kit": "^3.5.2",
+    "@sveltejs/vite-plugin-svelte": "latest",
+    "svelte": "^5.60.2",
+    "svelte-check": "latest",
+    "typescript": "^6.0.3",
+    "vite": "latest",
+    "vite-plugin-functions-mixins": "^0.5.0"
+  },
+  "dependencies": {
+    "m3-svelte": "^7.3.0",
+    "zod": "^4.6.7"
+  }
+}
