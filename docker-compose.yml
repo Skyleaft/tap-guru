@@ -2,11 +2,14 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: tapguru-postgres
+    profiles: ["postgres", "db", "full"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-tapguru}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tapguru_secret_password}
       POSTGRES_DB: ${POSTGRES_DB:-tapguru}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,6 +21,7 @@ services:
   minio:
     image: minio/minio:latest
     container_name: tapguru-minio
+    profiles: ["minio", "storage", "full"]
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -36,6 +40,7 @@ services:
 
   minio-init:
     image: minio/mc:latest
+    profiles: ["minio", "storage", "full"]
     depends_on:
       minio:
         condition: service_healthy
@@ -56,14 +61,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
       minio:
         condition: service_healthy
+        required: false
     ports:
       - "8080:8080"
+    volumes:
+      - app_storage:/app/storage
     environment:
       PORT: 8080
-      RUN_MIGRATIONS: "true"
-      DATABASE_URL: postgres://${POSTGRES_USER:-tapguru}:${POSTGRES_PASSWORD:-tapguru_secret_password}@postgres:5432/${POSTGRES_DB:-tapguru}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-tapguru}:${POSTGRES_PASSWORD:-tapguru_secret_password}@postgres:5432/${POSTGRES_DB:-tapguru}}
       JWT_SECRET: ${JWT_SECRET:-replace-with-a-random-64-character-secret-key-for-production}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_ALLOWED_DOMAIN: ${GOOGLE_ALLOWED_DOMAIN:-guru.sd.belajar.id}
@@ -73,11 +82,12 @@ services:
       FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
       GITHUB_RELEASES_REPO: ${GITHUB_RELEASES_REPO:-tapguru/tapguru-mobile}
       MIN_SUPPORTED_APP_VERSION: ${MIN_SUPPORTED_APP_VERSION:-1.0.0}
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET: ${S3_BUCKET:-tapguru}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin_secret}
+      LOCAL_STORAGE_DIR: ${LOCAL_STORAGE_DIR:-/app/storage}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@tapguru.sch.id}
@@ -100,6 +110,7 @@ services:
       - caddy_config:/config
 
 volumes:
+  app_storage:
   pg_data:
   minio_data:
   caddy_data:
