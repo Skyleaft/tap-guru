@@ -1,9 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Button, Icon, Tabs, TextFieldOutlined, snackbar } from 'm3-svelte';
+	import { Button, DateFieldOutlined, Icon, SelectOutlined, Tabs, snackbar } from 'm3-svelte';
 	import iconDownload from '@ktibow/iconset-material-symbols/download';
 	import DataTable from '$lib/components/DataTable.svelte';
-	import { apiFetch, type AuthUser, type RecapResponse } from '$lib/api/client';
+	import CalendarView from '$lib/components/CalendarView.svelte';
+	import {
+		apiFetch,
+		type AuthUser,
+		type HolidayItem,
+		type RecapResponse,
+		type SchoolSettingsResponse
+	} from '$lib/api/client';
 
 	const now = new Date();
 	const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
@@ -13,14 +20,22 @@
 	let endDate = $state(today);
 	let selectedUserId = $state('');
 	let teachers = $state<AuthUser[]>([]);
+	let holidays = $state<HolidayItem[]>([]);
+	let workingDays = $state<number[]>([1, 2, 3, 4, 5]);
 	let recap = $state<RecapResponse | null>(null);
 	let loading = $state(false);
 	let activeTab = $state('summary');
 
-	async function loadTeachers() {
+	async function loadMeta() {
 		try {
-			const list = await apiFetch<AuthUser[]>('/web/users');
+			const [list, settingsResp, holidayList] = await Promise.all([
+				apiFetch<AuthUser[]>('/web/users'),
+				apiFetch<SchoolSettingsResponse>('/web/settings'),
+				apiFetch<HolidayItem[]>('/web/settings/holidays')
+			]);
 			teachers = list.filter((u) => u.can_attend);
+			workingDays = settingsResp.schedule.working_days ?? [1, 2, 3, 4, 5];
+			holidays = holidayList;
 		} catch {
 			// ignore
 		}
@@ -50,7 +65,7 @@
 	}
 
 	onMount(() => {
-		void loadTeachers();
+		void loadMeta();
 		void loadRecap();
 	});
 </script>
@@ -76,18 +91,17 @@
 </section>
 
 <div class="glass-surface filter-bar">
-	<TextFieldOutlined label="Tanggal Mulai" type="date" bind:value={startDate} />
-	<TextFieldOutlined label="Tanggal Selesai" type="date" bind:value={endDate} />
+	<DateFieldOutlined label="Tanggal Mulai" datePickerTitle="Pilih Tanggal Mulai" bind:value={startDate} />
+	<DateFieldOutlined label="Tanggal Selesai" datePickerTitle="Pilih Tanggal Selesai" bind:value={endDate} />
 
-	<label class="native-select">
-		<span>Filter Guru</span>
-		<select bind:value={selectedUserId}>
-			<option value="">Semua Guru</option>
-			{#each teachers as t}
-				<option value={t.id}>{t.full_name}</option>
-			{/each}
-		</select>
-	</label>
+	<SelectOutlined
+		label="Filter Guru"
+		bind:value={selectedUserId}
+		options={[
+			{ text: 'Semua Guru', value: '' },
+			...teachers.map((t) => ({ text: t.full_name, value: t.id }))
+		]}
+	/>
 
 	<Button variant="filled" onclick={loadRecap} disabled={loading}>
 		{loading ? 'Memuat...' : 'Tampilkan Rekap'}
@@ -98,7 +112,8 @@
 	bind:tab={activeTab}
 	items={[
 		{ name: 'Ringkasan per Guru', value: 'summary' },
-		{ name: 'Detail Harian', value: 'daily' }
+		{ name: 'Detail Harian', value: 'daily' },
+		{ name: 'Kalender', value: 'calendar' }
 	]}
 />
 
@@ -123,7 +138,7 @@
 			</tr>
 		{/each}
 	</DataTable>
-{:else}
+{:else if activeTab === 'daily'}
 	<DataTable
 		headers={['Tanggal', 'NIP', 'Nama Guru', 'Status', 'Terlambat', 'Bypass Geofence']}
 		isEmpty={!recap || recap.daily.length === 0}
@@ -144,6 +159,14 @@
 			</tr>
 		{/each}
 	</DataTable>
+{:else}
+	<CalendarView
+		{workingDays}
+		{holidays}
+		dailyRecap={recap?.daily ?? []}
+		{selectedUserId}
+		initialMonth={startDate.slice(0, 7)}
+	/>
 {/if}
 
 <style>
@@ -174,9 +197,11 @@
 	}
 
 	.filter-bar {
+		position: relative;
+		z-index: 20;
 		padding: 16px 20px;
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 		align-items: end;
 		gap: 14px;
 	}
@@ -186,23 +211,7 @@
 		min-width: 0;
 	}
 
-	.native-select {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		min-width: 0;
-		width: 100%;
-		font-size: 0.78rem;
-		color: var(--m3c-on-surface-variant);
-	}
-
-	.native-select select {
-		height: 52px;
-		padding: 0 12px;
-		border-radius: 8px;
-		border: 1px solid var(--m3c-outline);
-		background: var(--m3c-surface);
-		color: var(--m3c-on-surface);
-		font-size: 0.94rem;
+	.filter-bar :global(.picker) {
+		z-index: 50;
 	}
 </style>

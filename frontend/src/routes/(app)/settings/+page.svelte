@@ -5,6 +5,7 @@
 	import {
 		Button,
 		Card,
+		Chip,
 		DateFieldOutlined,
 		Divider,
 		Icon,
@@ -23,6 +24,7 @@
 	import iconMyLocation from '@ktibow/iconset-material-symbols/my-location';
 	import iconUpload from '@ktibow/iconset-material-symbols/upload';
 	import GeofenceBadge from '$lib/components/GeofenceBadge.svelte';
+	import CalendarView from '$lib/components/CalendarView.svelte';
 	import {
 		apiFetch,
 		type HolidayItem,
@@ -63,7 +65,35 @@
 	let checkInDeadline = $state('07:15:00');
 	let checkOutStart = $state('14:00:00');
 	let timezone = $state('Asia/Jakarta');
+	let workingDays = $state<number[]>([1, 2, 3, 4, 5]);
 	let activeTimeField = $state<'start' | 'deadline' | 'checkout' | null>(null);
+
+	const weekdayOptions = [
+		{ id: 1, label: 'Senin' },
+		{ id: 2, label: 'Selasa' },
+		{ id: 3, label: 'Rabu' },
+		{ id: 4, label: 'Kamis' },
+		{ id: 5, label: 'Jumat' },
+		{ id: 6, label: 'Sabtu' },
+		{ id: 7, label: 'Minggu' }
+	];
+
+	function isSameDays(a: number[], b: number[]): boolean {
+		return a.length === b.length && a.every((v, i) => v === b[i]);
+	}
+
+	function toggleWorkingDay(dayId: number) {
+		if (!canEdit) return;
+		if (workingDays.includes(dayId)) {
+			if (workingDays.length <= 1) {
+				snackbar('Minimal harus ada 1 hari kerja.');
+				return;
+			}
+			workingDays = workingDays.filter((d) => d !== dayId);
+		} else {
+			workingDays = [...workingDays, dayId].sort((a, b) => a - b);
+		}
+	}
 
 	// Holiday fields
 	let newHolidayDate = $state('');
@@ -108,6 +138,7 @@
 		checkInDeadline = s.schedule.check_in_deadline;
 		checkOutStart = s.schedule.check_out_start;
 		timezone = s.schedule.timezone;
+		workingDays = [...(s.schedule.working_days ?? [1, 2, 3, 4, 5])].sort((a, b) => a - b);
 	}
 
 	async function loadAll() {
@@ -220,7 +251,8 @@
 					check_in_start: toHms(checkInStart),
 					check_in_deadline: toHms(checkInDeadline),
 					check_out_start: toHms(checkOutStart),
-					timezone
+					timezone,
+					working_days: workingDays
 				})
 			});
 			hydrate(updated);
@@ -495,6 +527,49 @@
 					]}
 				/>
 
+				<div class="full-span working-days-card">
+					<div class="working-days-head">
+						<div>
+							<strong>Hari Kerja Efektif</strong>
+							<p class="working-days-hint">
+								Digunakan untuk menghitung hari kerja efektif pada rekap dan tampilan kalender.
+							</p>
+						</div>
+						{#if canEdit}
+							<div class="preset-row">
+								<Button
+									type="button"
+									size="s"
+									variant={isSameDays(workingDays, [1, 2, 3, 4, 5]) ? 'filled' : 'tonal'}
+									onclick={() => (workingDays = [1, 2, 3, 4, 5])}
+								>
+									Senin – Jumat
+								</Button>
+								<Button
+									type="button"
+									size="s"
+									variant={isSameDays(workingDays, [1, 2, 3, 4, 5, 6]) ? 'filled' : 'tonal'}
+									onclick={() => (workingDays = [1, 2, 3, 4, 5, 6])}
+								>
+									Senin – Sabtu
+								</Button>
+							</div>
+						{/if}
+					</div>
+					<div class="days-chip-row">
+						{#each weekdayOptions as day (day.id)}
+							<Chip
+								variant="general"
+								selected={workingDays.includes(day.id)}
+								disabled={!canEdit}
+								onclick={() => toggleWorkingDay(day.id)}
+							>
+								{day.label}
+							</Chip>
+						{/each}
+					</div>
+				</div>
+
 				{#if canEdit}
 					<div class="full-span action-right">
 						<Button variant="filled" disabled={saving}>
@@ -565,6 +640,17 @@
 				</ul>
 			{/if}
 		</div>
+
+		<CalendarView
+			{workingDays}
+			{holidays}
+			onSelectDate={canEdit
+				? (dateStr) => {
+						newHolidayDate = dateStr;
+						snackbar(`Tanggal ${dateStr} dipilih untuk form hari libur.`);
+					}
+				: undefined}
+		/>
 	</div>
 {/if}
 
@@ -665,6 +751,41 @@
 	.time-field-box > :global(.m3-container) {
 		width: 100%;
 		min-width: 0;
+	}
+
+	.working-days-card {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		padding: 16px;
+		border-radius: 16px;
+		background: var(--m3c-surface-container);
+	}
+
+	.working-days-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.working-days-hint {
+		margin: 4px 0 0;
+		font-size: 0.82rem;
+		color: var(--m3c-on-surface-variant);
+	}
+
+	.preset-row {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.days-chip-row {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
 	}
 
 	.switch-banner {

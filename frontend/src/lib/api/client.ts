@@ -134,6 +134,7 @@ export interface SchoolSettingsResponse {
 		check_in_deadline: string;
 		check_out_start: string;
 		timezone: string;
+		working_days: number[];
 	};
 	updated_at: string;
 }
