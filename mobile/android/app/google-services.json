@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "915094645854",
+    "project_id": "tap-guru",
+    "storage_bucket": "tap-guru.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:915094645854:android:5048976d48db6caced58cf",
+        "android_client_info": {
+          "package_name": "id.sch.tapguru.tapguru_mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBO-yUjc6j_VzeMUT-nhwXevRWVWQKvy5I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
