@@ -37,6 +37,7 @@ pub struct ScheduleConfigDto {
     pub check_in_deadline: NaiveTime,
     pub check_out_start: NaiveTime,
     pub timezone: String,
+    pub working_days: Vec<i16>,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +84,7 @@ impl SchoolSettingsResponse {
                 check_in_deadline: m.check_in_deadline,
                 check_out_start: m.check_out_start,
                 timezone: m.timezone,
+                working_days: m.working_days,
             },
             updated_at: m.updated_at,
         }
@@ -119,6 +121,7 @@ pub struct UpdateScheduleRequest {
     pub check_in_deadline: NaiveTime,
     pub check_out_start: NaiveTime,
     pub timezone: String,
+    pub working_days: Option<Vec<i16>>,
 }
 
 #[derive(Debug, Serialize)]

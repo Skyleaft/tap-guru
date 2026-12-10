@@ -40,11 +40,28 @@ pub async fn update_schedule(
     let txn = state.db.begin().await?;
     let existing = load_school_settings(&txn).await?;
 
+    let working_days = match payload.working_days {
+        Some(days) => {
+            let mut normalized = days;
+            normalized.sort_unstable();
+            normalized.dedup();
+            if normalized.is_empty() || normalized.iter().any(|d| !(1..=7).contains(d)) {
+                return Err(AppError::bad_request(
+                    "INVALID_WORKING_DAYS",
+                    "Hari kerja harus berisi minimal 1 hari valid (1 = Senin s.d. 7 = Minggu).",
+                ));
+            }
+            normalized
+        }
+        None => existing.working_days.clone(),
+    };
+
     let before = json!({
         "check_in_start": existing.check_in_start.to_string(),
         "check_in_deadline": existing.check_in_deadline.to_string(),
         "check_out_start": existing.check_out_start.to_string(),
         "timezone": existing.timezone,
+        "working_days": existing.working_days,
     });
 
     let mut active: school_settings::ActiveModel = existing.into();
@@ -52,6 +69,7 @@ pub async fn update_schedule(
     active.check_in_deadline = Set(payload.check_in_deadline);
     active.check_out_start = Set(payload.check_out_start);
     active.timezone = Set(tz_str.to_string());
+    active.working_days = Set(working_days);
     active.updated_by = Set(Some(user.id));
     active.updated_at = Set(Utc::now().fixed_offset());
 
@@ -62,6 +80,7 @@ pub async fn update_schedule(
         "check_in_deadline": updated.check_in_deadline.to_string(),
         "check_out_start": updated.check_out_start.to_string(),
         "timezone": updated.timezone,
+        "working_days": updated.working_days,
     });
 
     write_audit_log(

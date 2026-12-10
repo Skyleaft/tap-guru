@@ -53,6 +53,7 @@ pub async fn build_recap_data(
 
     let settings = load_school_settings(db).await?;
     let school_today = school_local_now(&settings)?.date_naive();
+    let working_days = settings.working_days.clone();
 
     let (sql, values): (&str, Vec<Value>) = if let Some(uid) = user_id {
         (
@@ -60,7 +61,7 @@ pub async fn build_recap_data(
             WITH work_days AS (
                 SELECT gs::date AS d
                 FROM generate_series($1::date, $2::date, INTERVAL '1 day') AS gs
-                WHERE EXTRACT(ISODOW FROM gs) NOT IN (6, 7)
+                WHERE EXTRACT(ISODOW FROM gs)::smallint = ANY($5)
                   AND NOT EXISTS (
                       SELECT 1 FROM holidays h WHERE h.holiday_date = gs::date
                   )
@@ -106,6 +107,7 @@ pub async fn build_recap_data(
                 end_date.into(),
                 school_today.into(),
                 uid.into(),
+                working_days.into(),
             ],
         )
     } else {
@@ -114,7 +116,7 @@ pub async fn build_recap_data(
             WITH work_days AS (
                 SELECT gs::date AS d
                 FROM generate_series($1::date, $2::date, INTERVAL '1 day') AS gs
-                WHERE EXTRACT(ISODOW FROM gs) NOT IN (6, 7)
+                WHERE EXTRACT(ISODOW FROM gs)::smallint = ANY($4)
                   AND NOT EXISTS (
                       SELECT 1 FROM holidays h WHERE h.holiday_date = gs::date
                   )
@@ -154,7 +156,12 @@ pub async fn build_recap_data(
             ) lr ON TRUE
             ORDER BY tu.full_name ASC, wd.d ASC
             "#,
-            vec![start_date.into(), end_date.into(), school_today.into()],
+            vec![
+                start_date.into(),
+                end_date.into(),
+                school_today.into(),
+                working_days.into(),
+            ],
         )
     };
 

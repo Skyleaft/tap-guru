@@ -27,6 +27,7 @@ pub struct Model {
     pub check_in_deadline: Time,
     pub check_out_start: Time,
     pub timezone: String,
+    pub working_days: Vec<i16>,
     pub updated_by: Option<Uuid>,
     pub updated_at: DateTimeWithTimeZone,
 }
