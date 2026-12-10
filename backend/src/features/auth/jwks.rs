@@ -137,31 +137,5 @@ pub async fn verify_google_id_token(
         ));
     }
 
-    let email_lower = claims.email.to_lowercase();
-    let expected_suffix = format!("@{}", state.config.google_allowed_domain.to_lowercase());
-    if !email_lower.ends_with(&expected_suffix) {
-        return Err(AppError::forbidden(
-            "DOMAIN_NOT_ALLOWED",
-            format!(
-                "Hanya akun dengan domain {} yang diizinkan.",
-                expected_suffix
-            ),
-        ));
-    }
-
-    if let Some(expected_hd) = &state.config.google_allowed_hd {
-        let hd_ok = claims
-            .hd
-            .as_deref()
-            .map(|h| h.eq_ignore_ascii_case(expected_hd) || h.to_lowercase().ends_with(&format!(".{}", expected_hd.to_lowercase())))
-            .unwrap_or(false);
-        if !hd_ok {
-            return Err(AppError::forbidden(
-                "HOSTED_DOMAIN_MISMATCH",
-                "Hosted domain (hd) akun belajar.id tidak sesuai.",
-            ));
-        }
-    }
-
     Ok(claims)
 }

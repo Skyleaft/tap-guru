@@ -13,6 +13,51 @@ use crate::shared::auth::{create_access_token, generate_refresh_token, hash_refr
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::state::AppState;
 
+fn domain_matches(domain: &str, allowed: &str) -> bool {
+    let domain = domain.trim().to_lowercase();
+    let allowed = allowed.trim().to_lowercase();
+    if allowed.is_empty() {
+        return false;
+    }
+    domain == allowed || domain.ends_with(&format!(".{allowed}"))
+}
+
+fn can_self_register_google_sso(
+    email_normalized: &str,
+    hd: Option<&str>,
+    allowed_domain: &str,
+    allowed_hd: Option<&str>,
+) -> AppResult<()> {
+    let email_domain = email_normalized
+        .split_once('@')
+        .map(|(_, d)| d)
+        .unwrap_or("");
+
+    let domain_ok =
+        domain_matches(email_domain, "belajar.id") || domain_matches(email_domain, allowed_domain);
+
+    if !domain_ok {
+        return Err(AppError::forbidden(
+            "ACCOUNT_NOT_REGISTERED",
+            "Akun belum terdaftar. Hubungi Admin atau Operator untuk mendaftarkan email Anda, atau gunakan akun belajar.id.",
+        ));
+    }
+
+    if let Some(expected_hd) = allowed_hd {
+        let hd_ok = hd
+            .map(|h| domain_matches(h, expected_hd))
+            .unwrap_or(false);
+        if !hd_ok {
+            return Err(AppError::forbidden(
+                "HOSTED_DOMAIN_MISMATCH",
+                "Hosted domain (hd) akun belajar.id tidak sesuai.",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn google_sso(
     State(state): State<AppState>,
     Json(payload): Json<GoogleSsoRequest>,
@@ -52,6 +97,13 @@ pub async fn google_sso(
         active.updated_at = Set(now);
         active.update(&txn).await?
     } else {
+        can_self_register_google_sso(
+            &email_normalized,
+            claims.hd.as_deref(),
+            &state.config.google_allowed_domain,
+            state.config.google_allowed_hd.as_deref(),
+        )?;
+
         let new_user = users::ActiveModel {
             id: Set(Uuid::now_v7()),
             nip: Set(None),
@@ -114,4 +166,65 @@ pub async fn google_sso(
         expires_in: state.config.access_token_ttl_secs,
         user: AuthUserDto::from(user),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_self_register_google_sso;
+
+    #[test]
+    fn allows_belajar_id_domains_for_self_registration() {
+        assert!(
+            can_self_register_google_sso("guru@belajar.id", None, "guru.sd.belajar.id", None)
+                .is_ok()
+        );
+        assert!(can_self_register_google_sso(
+            "guru@guru.sd.belajar.id",
+            Some("guru.sd.belajar.id"),
+            "guru.sd.belajar.id",
+            None
+        )
+        .is_ok());
+        assert!(can_self_register_google_sso(
+            "guru@guru.smp.belajar.id",
+            Some("guru.smp.belajar.id"),
+            "guru.sd.belajar.id",
+            None
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rejects_unregistered_gmail_for_self_registration() {
+        let err = can_self_register_google_sso(
+            "guru@gmail.com",
+            None,
+            "guru.sd.belajar.id",
+            None,
+        )
+        .expect_err("gmail.com should not self-register");
+        let msg = format!("{err:?}");
+        assert!(msg.contains("ACCOUNT_NOT_REGISTERED"));
+    }
+
+    #[test]
+    fn enforces_allowed_hd_when_configured() {
+        assert!(can_self_register_google_sso(
+            "guru@guru.sd.belajar.id",
+            Some("guru.sd.belajar.id"),
+            "guru.sd.belajar.id",
+            Some("belajar.id")
+        )
+        .is_ok());
+
+        let err = can_self_register_google_sso(
+            "guru@guru.sd.belajar.id",
+            None,
+            "guru.sd.belajar.id",
+            Some("belajar.id"),
+        )
+        .expect_err("missing hd should be rejected when GOOGLE_ALLOWED_HD is set");
+        let msg = format!("{err:?}");
+        assert!(msg.contains("HOSTED_DOMAIN_MISMATCH"));
+    }
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -80,11 +81,23 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> _ensureGoogleInit() async {
     if (_googleInitDone) return;
+    if (!dotenv.isInitialized && AppConfig.googleServerClientId.isEmpty) {
+      try {
+        await dotenv.load(fileName: '.env');
+      } catch (e) {
+        debugPrint('Failed to load .env during Google Sign-In init: $e');
+      }
+    }
+    final serverClientId = AppConfig.googleServerClientId;
+    if (serverClientId.isEmpty) {
+      throw Exception(
+        'GOOGLE_SERVER_CLIENT_ID belum terkonfigurasi. Pastikan mobile/.env '
+        'berisi GOOGLE_SERVER_CLIENT_ID (Web Client ID) atau kirimkan via '
+        '--dart-define=GOOGLE_SERVER_CLIENT_ID=..., lalu lakukan full rebuild.',
+      );
+    }
     await GoogleSignIn.instance.initialize(
-      serverClientId: AppConfig.googleServerClientId.isEmpty
-          ? null
-          : AppConfig.googleServerClientId,
-      hostedDomain: 'guru.sd.belajar.id',
+      serverClientId: serverClientId,
     );
     _googleInitDone = true;
   }
@@ -118,11 +131,6 @@ class AuthNotifier extends Notifier<AuthState> {
         throw Exception('Google ID Token tidak tersedia.');
       }
 
-      if (!account.email.toLowerCase().endsWith('@guru.sd.belajar.id')) {
-        await GoogleSignIn.instance.signOut();
-        throw Exception('Gunakan akun belajar.id (@guru.sd.belajar.id).');
-      }
-
       final resp = await _dio.post<Map<String, dynamic>>(
         '/auth/sso/google',
         data: {
@@ -140,6 +148,11 @@ class AuthNotifier extends Notifier<AuthState> {
       final user = AuthUser.fromJson(data['user'] as Map<String, dynamic>);
       state = state.copyWith(loading: false, initialized: true, user: user);
     } catch (e) {
+      if (_googleInitDone) {
+        try {
+          await GoogleSignIn.instance.signOut();
+        } catch (_) {}
+      }
       state = state.copyWith(
         loading: false,
         initialized: true,

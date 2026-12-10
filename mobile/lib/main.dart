@@ -20,8 +20,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await dotenv.load(fileName: '.env');
-  } catch (_) {
+  } catch (e) {
     // Fallback ke --dart-define / default jika .env tidak tersedia
+    debugPrint('Failed to load .env: $e');
   }
   runApp(const ProviderScope(child: TapGuruApp()));
 }

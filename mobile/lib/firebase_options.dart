@@ -33,10 +33,7 @@ class DefaultFirebaseOptions {
           'you can reconfigure this by running the FlutterFire CLI again.',
         );
       case TargetPlatform.windows:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for windows - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return windows;
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -63,5 +60,15 @@ class DefaultFirebaseOptions {
     projectId: 'tap-guru',
     storageBucket: 'tap-guru.firebasestorage.app',
     iosBundleId: 'id.sch.tapguru.tapguruMobile',
+  );
+
+  static const FirebaseOptions windows = FirebaseOptions(
+    apiKey: 'AIzaSyBda2_n9bH9kvmXRk0il0eWGG156G1BCwc',
+    appId: '1:915094645854:web:5548e9dc0282fb77ed58cf',
+    messagingSenderId: '915094645854',
+    projectId: 'tap-guru',
+    authDomain: 'tap-guru.firebaseapp.com',
+    storageBucket: 'tap-guru.firebasestorage.app',
+    measurementId: 'G-57YYJF8FQD',
   );
 }

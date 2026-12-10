@@ -47,7 +47,7 @@ class LoginScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Masuk menggunakan akun belajar.id (@guru.sd.belajar.id) untuk mencatat kehadiran, melihat riwayat, dan mengajukan izin.',
+                      'Masuk menggunakan akun belajar.id atau akun Google yang telah terdaftar untuk mencatat kehadiran, melihat riwayat, dan mengajukan izin.',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: colors.onSurfaceVariant,
                           ),
