@@ -12,6 +12,95 @@ import '../network/dio_client.dart';
 
 typedef DeepLinkCallback = void Function(Map<String, dynamic> data);
 
+const String kTapGuruNotificationChannelId = 'tapguru_alerts';
+const String kTapGuruNotificationChannelName = 'Notifikasi TapGuru';
+const String kTapGuruNotificationChannelDesc =
+    'Persetujuan cuti/izin dan pengumuman sekolah';
+
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (e) {
+    debugPrint('FCM background init failed: $e');
+  }
+
+  // If the backend/sender sends a data-only message (no `notification` block),
+  // Android won't auto-display it in background; show it via local notifications.
+  if (message.notification == null) {
+    final title = message.data['title']?.toString();
+    final body = message.data['body']?.toString();
+    if ((title != null && title.isNotEmpty) ||
+        (body != null && body.isNotEmpty)) {
+      final plugin = FlutterLocalNotificationsPlugin();
+      const initSettings = InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        iOS: DarwinInitializationSettings(),
+      );
+      await plugin.initialize(settings: initSettings);
+      await _ensureAndroidChannel(plugin);
+      await _showLocalNotification(
+        plugin: plugin,
+        id: _notificationIdFor(message),
+        title: title,
+        body: body,
+        data: message.data,
+      );
+    }
+  }
+}
+
+int _notificationIdFor(RemoteMessage message) {
+  final raw = message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch;
+  return raw & 0x7fffffff;
+}
+
+Future<void> _ensureAndroidChannel(
+  FlutterLocalNotificationsPlugin plugin,
+) async {
+  const channel = AndroidNotificationChannel(
+    kTapGuruNotificationChannelId,
+    kTapGuruNotificationChannelName,
+    description: kTapGuruNotificationChannelDesc,
+    importance: Importance.high,
+  );
+  await plugin
+      .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(channel);
+}
+
+Future<void> _showLocalNotification({
+  required FlutterLocalNotificationsPlugin plugin,
+  required int id,
+  required String? title,
+  required String? body,
+  required Map<String, dynamic> data,
+}) async {
+  await plugin.show(
+    id: id,
+    title: title,
+    body: body,
+    notificationDetails: const NotificationDetails(
+      android: AndroidNotificationDetails(
+        kTapGuruNotificationChannelId,
+        kTapGuruNotificationChannelName,
+        channelDescription: kTapGuruNotificationChannelDesc,
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+      ),
+    ),
+    payload: jsonEncode(data),
+  );
+}
+
 class PushNotificationService {
   PushNotificationService(this._dio);
 
@@ -43,21 +132,23 @@ class PushNotificationService {
       },
     );
 
-    const channel = AndroidNotificationChannel(
-      'tapguru_alerts',
-      'Notifikasi TapGuru',
-      description: 'Persetujuan cuti/izin dan pengumuman sekolah',
-      importance: Importance.high,
-    );
-    await _localNotifications
+    final androidPlugin = _localNotifications
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(channel);
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.requestNotificationsPermission();
+    await _ensureAndroidChannel(_localNotifications);
 
     try {
-      await Firebase.initializeApp();
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
+      await messaging.setForegroundNotificationPresentationOptions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
 
       messaging.onRegistered.listen((token) {
         if (token.isNotEmpty) {
@@ -69,21 +160,18 @@ class PushNotificationService {
 
       FirebaseMessaging.onMessage.listen((message) async {
         final notif = message.notification;
-        if (notif != null) {
-          await _localNotifications.show(
-            id: notif.hashCode,
-            title: notif.title,
-            body: notif.body,
-            notificationDetails: const NotificationDetails(
-              android: AndroidNotificationDetails(
-                'tapguru_alerts',
-                'Notifikasi TapGuru',
-                importance: Importance.high,
-                priority: Priority.high,
-              ),
-              iOS: DarwinNotificationDetails(),
-            ),
-            payload: jsonEncode(message.data),
+        final title = notif?.title ?? message.data['title']?.toString();
+        final body = notif?.body ?? message.data['body']?.toString();
+        debugPrint('FCM foreground message received: title=$title');
+
+        if ((title != null && title.isNotEmpty) ||
+            (body != null && body.isNotEmpty)) {
+          await _showLocalNotification(
+            plugin: _localNotifications,
+            id: _notificationIdFor(message),
+            title: title,
+            body: body,
+            data: message.data,
           );
         }
       });
