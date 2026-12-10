@@ -25,6 +25,7 @@
 	import iconUpload from '@ktibow/iconset-material-symbols/upload';
 	import GeofenceBadge from '$lib/components/GeofenceBadge.svelte';
 	import CalendarView from '$lib/components/CalendarView.svelte';
+	import LocationPickerMap from '$lib/components/LocationPickerMap.svelte';
 	import {
 		apiFetch,
 		type HolidayItem,
@@ -425,16 +426,22 @@
 					/>
 				</div>
 
-				<div class="full-span map-preview">
-					<iframe
-						title="Pratinjau Lokasi Sekolah"
-						src={`https://www.openstreetmap.org/export/embed.html?bbox=${Number(longitude) - 0.004}%2C${Number(latitude) - 0.004}%2C${Number(longitude) + 0.004}%2C${Number(latitude) + 0.004}&layer=mapnik&marker=${latitude}%2C${longitude}`}
-					></iframe>
+				<div class="full-span">
+					<LocationPickerMap
+						latitude={Number(latitude)}
+						longitude={Number(longitude)}
+						{radiusMeters}
+						disabled={!canEditGeofence}
+						onChange={(lat, lng) => {
+							latitude = lat.toFixed(6);
+							longitude = lng.toFixed(6);
+						}}
+					/>
 				</div>
 
 				{#if canEditGeofence}
 					<div class="full-span action-between">
-						<Button variant="outlined" iconType="left" onclick={useBrowserCoordinates}>
+						<Button type="button" variant="outlined" iconType="left" onclick={useBrowserCoordinates}>
 							<Icon icon={iconMyLocation} />
 							Ambil Koordinat Perangkat Ini
 						</Button>
@@ -813,13 +820,6 @@
 		justify-content: space-between;
 		align-items: center;
 		font-size: 0.9rem;
-	}
-
-	.map-preview iframe {
-		width: 100%;
-		height: 260px;
-		border: 0;
-		border-radius: 16px;
 	}
 
 	.action-right {
