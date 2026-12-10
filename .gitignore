@@ -16,5 +16,7 @@ mobile/.packages
 
 # Local storage & env
 .env
+backend/.env
+mobile/.env
 storage/
 *.log
