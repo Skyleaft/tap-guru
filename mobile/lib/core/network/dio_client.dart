@@ -29,6 +29,19 @@ class TokenStorage {
 
 final tokenStorageProvider = Provider<TokenStorage>((ref) => TokenStorage());
 
+/// Emits an incrementing counter whenever refresh token is rejected (401/403)
+/// so AuthNotifier can transition back to LoginScreen mid-session.
+class SessionExpiredNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void notifyExpired() => state = state + 1;
+}
+
+final sessionExpiredProvider = NotifierProvider<SessionExpiredNotifier, int>(
+  SessionExpiredNotifier.new,
+);
+
 final dioProvider = Provider<Dio>((ref) {
   final storage = ref.read(tokenStorageProvider);
   final dio = Dio(
@@ -49,6 +62,62 @@ final dioProvider = Provider<Dio>((ref) {
     ),
   );
 
+  // Single-flight lock so concurrent 401 responses share one /auth/refresh call
+  // and do not race on rotated refresh tokens.
+  Future<String?>? refreshInFlight;
+
+  Future<String?> refreshAccessToken() {
+    final existing = refreshInFlight;
+    if (existing != null) return existing;
+
+    final future = () async {
+      final refreshToken = await storage.getRefreshToken();
+      if (refreshToken == null || refreshToken.isEmpty) {
+        return null;
+      }
+
+      try {
+        final resp = await refreshDio.post<Map<String, dynamic>>(
+          '/auth/refresh',
+          data: {'refresh_token': refreshToken},
+        );
+        final data = resp.data;
+        if (data != null &&
+            data['access_token'] is String &&
+            data['refresh_token'] is String) {
+          final newAccess = data['access_token'] as String;
+          final newRefresh = data['refresh_token'] as String;
+          await storage.saveTokens(
+            accessToken: newAccess,
+            refreshToken: newRefresh,
+          );
+          return newAccess;
+        }
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        if (code == 401 || code == 403) {
+          await storage.clear();
+          ref.read(sessionExpiredProvider.notifier).notifyExpired();
+        }
+      } catch (_) {
+        // Keep stored tokens on transient/network errors.
+      }
+      return null;
+    }();
+
+    refreshInFlight = future.whenComplete(() {
+      refreshInFlight = null;
+    });
+    return refreshInFlight!;
+  }
+
+  bool isNonRefreshableAuthPath(String path) {
+    return path == '/auth/refresh' ||
+        path == '/auth/login' ||
+        path == '/auth/logout' ||
+        path.startsWith('/auth/sso/');
+  }
+
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) async {
@@ -63,33 +132,17 @@ final dioProvider = Provider<Dio>((ref) {
         final path = error.requestOptions.path;
         final alreadyRetried = error.requestOptions.extra['_retried'] == true;
 
-        if (status == 401 && !alreadyRetried && !path.startsWith('/auth/')) {
-          final refreshToken = await storage.getRefreshToken();
-          if (refreshToken != null && refreshToken.isNotEmpty) {
+        if (status == 401 && !alreadyRetried && !isNonRefreshableAuthPath(path)) {
+          final newAccess = await refreshAccessToken();
+          if (newAccess != null && newAccess.isNotEmpty) {
+            final opts = error.requestOptions;
+            opts.extra['_retried'] = true;
+            opts.headers['Authorization'] = 'Bearer $newAccess';
             try {
-              final resp = await refreshDio.post<Map<String, dynamic>>(
-                '/auth/refresh',
-                data: {'refresh_token': refreshToken},
-              );
-              final data = resp.data;
-              if (data != null &&
-                  data['access_token'] is String &&
-                  data['refresh_token'] is String) {
-                final newAccess = data['access_token'] as String;
-                final newRefresh = data['refresh_token'] as String;
-                await storage.saveTokens(
-                  accessToken: newAccess,
-                  refreshToken: newRefresh,
-                );
-
-                final opts = error.requestOptions;
-                opts.extra['_retried'] = true;
-                opts.headers['Authorization'] = 'Bearer $newAccess';
-                final retried = await dio.fetch<dynamic>(opts);
-                return handler.resolve(retried);
-              }
-            } catch (_) {
-              await storage.clear();
+              final retried = await dio.fetch<dynamic>(opts);
+              return handler.resolve(retried);
+            } on DioException catch (retryErr) {
+              return handler.next(retryErr);
             }
           }
         }
