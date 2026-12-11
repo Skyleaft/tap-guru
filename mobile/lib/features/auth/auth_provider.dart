@@ -72,6 +72,11 @@ class AuthNotifier extends Notifier<AuthState> {
 
   @override
   AuthState build() {
+    ref.listen<int>(sessionExpiredProvider, (prev, next) {
+      if (prev != next) {
+        state = const AuthState(loading: false, initialized: true);
+      }
+    });
     Future.microtask(restoreSession);
     return const AuthState(loading: true);
   }
@@ -104,17 +109,34 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> restoreSession() async {
     final accessToken = await _storage.getAccessToken();
-    if (accessToken == null || accessToken.isEmpty) {
+    final refreshToken = await _storage.getRefreshToken();
+    if ((accessToken == null || accessToken.isEmpty) &&
+        (refreshToken == null || refreshToken.isEmpty)) {
       state = state.copyWith(loading: false, initialized: true, clearUser: true);
       return;
     }
 
     try {
+      // If accessToken is expired or missing, Dio's 401 interceptor
+      // automatically refreshes via /auth/refresh using the stored refreshToken.
       final resp = await _dio.get<Map<String, dynamic>>('/auth/me');
       final user = AuthUser.fromJson(resp.data!);
       state = state.copyWith(loading: false, initialized: true, user: user);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403) {
+        await _storage.clear();
+        state = state.copyWith(loading: false, initialized: true, clearUser: true);
+      } else {
+        // Transient/network error: keep refresh token so user isn't forced to re-login.
+        state = state.copyWith(
+          loading: false,
+          initialized: true,
+          clearUser: true,
+          error: extractApiError(e),
+        );
+      }
     } catch (_) {
-      await _storage.clear();
       state = state.copyWith(loading: false, initialized: true, clearUser: true);
     }
   }
