@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ui/responsive.dart';
 import 'auth_provider.dart';
 
 class LoginScreen extends ConsumerWidget {
@@ -13,6 +14,8 @@ class LoginScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final textTheme = theme.textTheme;
+    final isCompact = ResponsiveLayout.isCompact(context);
+    final logoSize = isCompact ? 64.0 : 76.0;
 
     return Scaffold(
       body: Stack(
@@ -60,9 +63,9 @@ class LoginScreen extends ConsumerWidget {
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 28,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompact ? 16 : 24,
+                  vertical: isCompact ? 20 : 28,
                 ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
@@ -95,8 +98,8 @@ class LoginScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(18),
                               child: Image.asset(
                                 'assets/images/tap-guru.png',
-                                width: 76,
-                                height: 76,
+                                width: logoSize,
+                                height: logoSize,
                                 fit: BoxFit.cover,
                               ),
                             ),
@@ -122,11 +125,15 @@ class LoginScreen extends ConsumerWidget {
                                   color: colors.onPrimaryContainer,
                                 ),
                                 const SizedBox(width: 6),
-                                Text(
-                                  'Presensi Digital Sekolah',
-                                  style: textTheme.labelMedium?.copyWith(
-                                    color: colors.onPrimaryContainer,
-                                    fontWeight: FontWeight.w600,
+                                Flexible(
+                                  child: Text(
+                                    'Presensi Digital Sekolah',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.labelMedium?.copyWith(
+                                      color: colors.onPrimaryContainer,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -158,7 +165,7 @@ class LoginScreen extends ConsumerWidget {
                       // Main login card
                       M3ECard(
                         variant: M3ECardVariant.elevated,
-                        padding: const EdgeInsets.all(24),
+                        padding: EdgeInsets.all(isCompact ? 18 : 24),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -255,6 +262,8 @@ class LoginScreen extends ConsumerWidget {
                                 auth.loading
                                     ? 'Memverifikasi SSO...'
                                     : 'Masuk dengan Google',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -275,10 +284,13 @@ class LoginScreen extends ConsumerWidget {
                             color: colors.onSurfaceVariant,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Autentikasi aman dengan Google SSO',
-                            style: textTheme.labelMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              'Autentikasi aman dengan Google SSO',
+                              textAlign: TextAlign.center,
+                              style: textTheme.labelMedium?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],

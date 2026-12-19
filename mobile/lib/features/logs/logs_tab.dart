@@ -3,6 +3,7 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/dio_client.dart';
+import '../../core/ui/responsive.dart';
 
 class MonthlyLogsData {
   const MonthlyLogsData({
@@ -114,7 +115,7 @@ class _LogsTabState extends ConsumerState<LogsTab> {
     return RefreshIndicator(
       onRefresh: _fetchLogs,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveLayout.listPadding(context),
         children: [
           M3ECard(
             variant: M3ECardVariant.filled,
@@ -126,11 +127,16 @@ class _LogsTabState extends ConsumerState<LogsTab> {
                   onPressed: () => _shiftMonth(-1),
                   icon: const Icon(Icons.chevron_left_rounded),
                 ),
-                Text(
-                  'Periode ${_month.toString().padLeft(2, '0')} / $_year',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                Expanded(
+                  child: Text(
+                    'Periode ${_month.toString().padLeft(2, '0')} / $_year',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
                 ),
                 IconButton(
                   onPressed: () => _shiftMonth(1),
@@ -179,31 +185,37 @@ class _LogsTabState extends ConsumerState<LogsTab> {
                 child: M3ECard(
                   variant: M3ECardVariant.outlined,
                   padding: const EdgeInsets.all(14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            r['attendance_date'] as String,
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Masuk ${_formatClock(r['check_in_at'] as String?)} • Pulang ${_formatClock(r['check_out_at'] as String?)}',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ),
-                      Chip(
-                        label: Text(lateM > 0 ? '$status (+${lateM}m)' : status),
-                      ),
-                    ],
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              r['attendance_date'] as String,
+                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Masuk ${_formatClock(r['check_in_at'] as String?)} • Pulang ${_formatClock(r['check_out_at'] as String?)}',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                        Chip(
+                          label: Text(lateM > 0 ? '$status (+${lateM}m)' : status),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );

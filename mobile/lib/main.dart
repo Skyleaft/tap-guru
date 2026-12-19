@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/notifications/push_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/ui/responsive.dart';
 import 'features/attendance/attendance_tab.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/login_screen.dart';
@@ -92,6 +93,8 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         context: context,
         isDismissible: !updateInfo.forceUpdate,
         enableDrag: !updateInfo.forceUpdate,
+        isScrollControlled: true,
+        useSafeArea: true,
         builder: (_) => UpdateBottomSheet(info: updateInfo),
       );
     }
@@ -159,10 +162,16 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('TapGuru'),
+            const Text(
+              'TapGuru',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             if (auth.user != null)
               Text(
                 auth.user!.fullName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelSmall,
               ),
           ],
@@ -233,53 +242,70 @@ class _FloatingGlassNavBar extends StatelessWidget {
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
 
+    final isCompact = ResponsiveLayout.isCompact(context);
+    final sidePadding = isCompact ? 12.0 : 20.0;
+
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: colors.shadow.withValues(alpha: isDark ? 0.35 : 0.14),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
+        padding: EdgeInsets.fromLTRB(sidePadding, 0, sidePadding, 12),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: ResponsiveLayout.navBarMaxWidth,
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.shadow.withValues(alpha: isDark ? 0.35 : 0.14),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                height: 66,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh.withValues(
-                    alpha: isDark ? 0.65 : 0.75,
-                  ),
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.14)
-                        : Colors.white.withValues(alpha: 0.65),
-                    width: 1.1,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < _items.length; i++)
-                      Expanded(
-                        child: _GlassNavItem(
-                          icon: _items[i].icon,
-                          selectedIcon: _items[i].selectedIcon,
-                          label: _items[i].label,
-                          selected: selectedIndex == i,
-                          onTap: () => onDestinationSelected(i),
-                        ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 64),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isCompact ? 6 : 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHigh.withValues(
+                        alpha: isDark ? 0.65 : 0.75,
                       ),
-                  ],
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : Colors.white.withValues(alpha: 0.65),
+                        width: 1.1,
+                      ),
+                    ),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < _items.length; i++)
+                            Expanded(
+                              child: _GlassNavItem(
+                                icon: _items[i].icon,
+                                selectedIcon: _items[i].selectedIcon,
+                                label: _items[i].label,
+                                selected: selectedIndex == i,
+                                onTap: () => onDestinationSelected(i),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -328,6 +354,7 @@ class _GlassNavItem extends StatelessWidget {
             borderRadius: BorderRadius.circular(22),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
@@ -341,6 +368,7 @@ class _GlassNavItem extends StatelessWidget {
               Text(
                 label,
                 maxLines: 1,
+                softWrap: false,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
