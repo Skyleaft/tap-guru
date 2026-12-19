@@ -12,6 +12,7 @@ import 'core/ui/responsive.dart';
 import 'features/attendance/attendance_tab.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/login_screen.dart';
+import 'features/calendar/calendar_tab.dart';
 import 'features/leaves/leaves_provider.dart';
 import 'features/leaves/leaves_tab.dart';
 import 'features/logs/logs_tab.dart';
@@ -63,25 +64,49 @@ class TapGuruHomeShell extends ConsumerStatefulWidget {
   ConsumerState<TapGuruHomeShell> createState() => _TapGuruHomeShellState();
 }
 
-class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
+class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initPushAndUpdater();
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(notificationsProvider.notifier).load();
+    }
+  }
+
   Future<void> _initPushAndUpdater() async {
     await ref.read(pushNotificationServiceProvider).initialize(
+      onMessageReceived: () {
+        if (mounted) {
+          ref.read(notificationsProvider.notifier).load();
+        }
+      },
       onDeepLink: (data) {
+        if (!mounted) return;
+        ref.read(notificationsProvider.notifier).load();
         final type = data['notif_type'] as String?;
-        if (type == 'LEAVE_REVIEW' && mounted) {
+        if (type == 'LEAVE_REVIEW') {
           final leaveId = data['leave_id'] as String?;
           ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-          setState(() => _tabIndex = 2);
+          setState(() => _tabIndex = 3);
+        } else if (type == 'BROADCAST') {
+          _openInbox();
         }
       },
     );
@@ -106,7 +131,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         builder: (_) => NotificationsScreen(
           onOpenLeaveDeepLink: (leaveId) {
             ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-            if (mounted) setState(() => _tabIndex = 2);
+            if (mounted) setState(() => _tabIndex = 3);
           },
         ),
       ),
@@ -198,6 +223,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         children: const [
           AttendanceTab(),
           LogsTab(),
+          CalendarTab(),
           LeavesTab(),
         ],
       ),
@@ -230,9 +256,14 @@ class _FloatingGlassNavBar extends StatelessWidget {
       label: 'Riwayat',
     ),
     (
+      icon: Icons.calendar_month_outlined,
+      selectedIcon: Icons.calendar_month_rounded,
+      label: 'Kalender',
+    ),
+    (
       icon: Icons.event_note_outlined,
       selectedIcon: Icons.event_note_rounded,
-      label: 'Cuti / Izin',
+      label: 'Izin',
     ),
   ];
 

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../firebase_options.dart';
 import '../network/dio_client.dart';
 
 typedef DeepLinkCallback = void Function(Map<String, dynamic> data);
@@ -21,7 +22,9 @@ const String kTapGuruNotificationChannelDesc =
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp();
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
     }
   } catch (e) {
     debugPrint('FCM background init failed: $e');
@@ -64,7 +67,9 @@ Future<void> _ensureAndroidChannel(
     kTapGuruNotificationChannelId,
     kTapGuruNotificationChannelName,
     description: kTapGuruNotificationChannelDesc,
-    importance: Importance.high,
+    importance: Importance.max,
+    playSound: true,
+    enableVibration: true,
   );
   await plugin
       .resolvePlatformSpecificImplementation<
@@ -108,8 +113,12 @@ class PushNotificationService {
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  String? _lastToken;
 
-  Future<void> initialize({required DeepLinkCallback onDeepLink}) async {
+  Future<void> initialize({
+    required DeepLinkCallback onDeepLink,
+    VoidCallback? onMessageReceived,
+  }) async {
     if (_initialized) return;
     _initialized = true;
 
@@ -140,7 +149,9 @@ class PushNotificationService {
 
     try {
       if (Firebase.apps.isEmpty) {
-        await Firebase.initializeApp();
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
       }
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
@@ -152,6 +163,7 @@ class PushNotificationService {
 
       messaging.onRegistered.listen((token) {
         if (token.isNotEmpty) {
+          _lastToken = token;
           _registerToken(token);
         }
       });
@@ -159,6 +171,7 @@ class PushNotificationService {
       await messaging.register();
 
       FirebaseMessaging.onMessage.listen((message) async {
+        onMessageReceived?.call();
         final notif = message.notification;
         final title = notif?.title ?? message.data['title']?.toString();
         final body = notif?.body ?? message.data['body']?.toString();
@@ -177,11 +190,13 @@ class PushNotificationService {
       });
 
       FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        onMessageReceived?.call();
         onDeepLink(message.data);
       });
 
       final initialMsg = await messaging.getInitialMessage();
       if (initialMsg != null) {
+        onMessageReceived?.call();
         onDeepLink(initialMsg.data);
       }
     } catch (e) {
@@ -193,8 +208,13 @@ class PushNotificationService {
   Future<void> syncDeviceToken() async {
     try {
       if (Firebase.apps.isEmpty) return;
+      if (_lastToken != null && _lastToken!.isNotEmpty) {
+        await _registerToken(_lastToken!);
+      }
       await FirebaseMessaging.instance.register();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('FCM syncDeviceToken failed: $e');
+    }
   }
 
   Future<void> _registerToken(String token) async {

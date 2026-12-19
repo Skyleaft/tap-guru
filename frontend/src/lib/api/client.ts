@@ -147,6 +147,7 @@ export interface HolidayItem {
 }
 
 export interface BroadcastHistoryItem {
+	batch_id: string | null;
 	title: string;
 	body: string;
 	recipients_count: number;
