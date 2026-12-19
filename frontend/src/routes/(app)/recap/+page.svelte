@@ -31,7 +31,7 @@
 			const [list, settingsResp, holidayList] = await Promise.all([
 				apiFetch<AuthUser[]>('/web/users'),
 				apiFetch<SchoolSettingsResponse>('/web/settings'),
-				apiFetch<HolidayItem[]>('/web/settings/holidays')
+				apiFetch<HolidayItem[]>('/web/holidays')
 			]);
 			teachers = list.filter((u) => u.can_attend);
 			workingDays = settingsResp.schedule.working_days ?? [1, 2, 3, 4, 5];

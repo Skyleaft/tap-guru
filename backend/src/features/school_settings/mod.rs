@@ -16,6 +16,7 @@ use crate::shared::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/mobile/school", get(mobile_info::get_mobile_school))
+        .route("/mobile/holidays", get(mobile_info::list_mobile_holidays))
         .route("/mobile/app-version", get(mobile_info::get_mobile_app_version))
         .route("/files/{*key}", get(update_school::serve_stored_file))
         .route("/web/settings", get(get_settings::get_settings))

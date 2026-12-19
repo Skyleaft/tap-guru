@@ -166,6 +166,7 @@ pub struct MobileSchoolDto {
     pub check_in_deadline: NaiveTime,
     pub check_out_start: NaiveTime,
     pub timezone: String,
+    pub working_days: Vec<i16>,
 }
 
 #[derive(Debug, Serialize)]
