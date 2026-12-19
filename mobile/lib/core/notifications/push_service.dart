@@ -161,15 +161,8 @@ class PushNotificationService {
         sound: true,
       );
 
-      messaging.onRegistered.listen((token) {
-        if (token.isNotEmpty) {
-          _lastToken = token;
-          _registerToken(token);
-        }
-      });
-
-      await messaging.register();
-
+      // Attach message listeners BEFORE token registration so a token error
+      // never blocks realtime foreground or deep-link notifications.
       FirebaseMessaging.onMessage.listen((message) async {
         onMessageReceived?.call();
         final notif = message.notification;
@@ -199,6 +192,18 @@ class PushNotificationService {
         onMessageReceived?.call();
         onDeepLink(initialMsg.data);
       }
+
+      // Use classic FCM registration token (compatible with backend FCM v1
+      // `message.token` payload) and avoid the disabled Android FID API.
+      // ignore: deprecated_member_use
+      messaging.onTokenRefresh.listen((token) {
+        if (token.isNotEmpty) {
+          _lastToken = token;
+          _registerToken(token);
+        }
+      });
+
+      await syncDeviceToken();
     } catch (e) {
       // Gracefully ignore when Firebase google-services.json is not yet configured in local dev
       debugPrint('FCM initialization skipped: $e');
@@ -208,10 +213,15 @@ class PushNotificationService {
   Future<void> syncDeviceToken() async {
     try {
       if (Firebase.apps.isEmpty) return;
-      if (_lastToken != null && _lastToken!.isNotEmpty) {
-        await _registerToken(_lastToken!);
+      final token = _lastToken ??
+          // ignore: deprecated_member_use
+          await FirebaseMessaging.instance.getToken();
+      if (token != null && token.isNotEmpty) {
+        _lastToken = token;
+        await _registerToken(token);
+      } else {
+        debugPrint('FCM getToken returned null/empty');
       }
-      await FirebaseMessaging.instance.register();
     } catch (e) {
       debugPrint('FCM syncDeviceToken failed: $e');
     }
@@ -228,6 +238,7 @@ class PushNotificationService {
           'device_name': kIsWeb ? 'Web' : Platform.operatingSystem,
         },
       );
+      debugPrint('FCM token registered with backend');
     } catch (e) {
       debugPrint('FCM token registration deferred: $e');
     }
