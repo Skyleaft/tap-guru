@@ -75,6 +75,7 @@ pub struct BroadcastResponse {
 
 #[derive(Debug, Serialize)]
 pub struct BroadcastHistoryItem {
+    pub batch_id: Option<String>,
     pub title: String,
     pub body: String,
     pub recipients_count: i64,

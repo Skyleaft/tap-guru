@@ -1,9 +1,14 @@
 use std::time::Duration;
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
-    ColumnTrait, EntityTrait, FromQueryResult, QueryFilter, Set, Statement, TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, Set, Statement,
+    TransactionTrait,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -150,6 +155,7 @@ pub async fn send_broadcast(
 
 #[derive(Debug, FromQueryResult)]
 struct BroadcastHistoryRow {
+    batch_id: Option<String>,
     title: String,
     body: String,
     recipients_count: i64,
@@ -165,6 +171,7 @@ pub async fn list_broadcast_history(
 
     let sql = r#"
         SELECT
+            n.data->>'batch_id' AS batch_id,
             n.title,
             n.body,
             COUNT(*)::BIGINT AS recipients_count,
@@ -188,6 +195,7 @@ pub async fn list_broadcast_history(
     let items = rows
         .into_iter()
         .map(|r| BroadcastHistoryItem {
+            batch_id: r.batch_id,
             title: r.title,
             body: r.body,
             recipients_count: r.recipients_count,
@@ -197,4 +205,49 @@ pub async fn list_broadcast_history(
         .collect();
 
     Ok(Json(items))
+}
+
+pub async fn delete_broadcast(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(batch_id): Path<String>,
+) -> AppResult<StatusCode> {
+    user.require_roles(&[UserRole::Operator, UserRole::KepalaSekolah, UserRole::Admin])?;
+
+    let batch_id_trimmed = batch_id.trim().to_string();
+    let batch_uuid = Uuid::parse_str(&batch_id_trimmed).map_err(|_| {
+        AppError::bad_request("INVALID_BATCH_ID", "ID broadcast tidak valid.")
+    })?;
+
+    let txn = state.db.begin().await?;
+    let res = txn
+        .execute_raw(Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Postgres,
+            "DELETE FROM notifications WHERE notif_type = 'BROADCAST' AND data->>'batch_id' = $1",
+            vec![batch_id_trimmed.clone().into()],
+        ))
+        .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(AppError::not_found(
+            "BROADCAST_NOT_FOUND",
+            "Riwayat broadcast tidak ditemukan.",
+        ));
+    }
+
+    write_audit_log(
+        &txn,
+        Some(user.id),
+        "DELETE_BROADCAST_NOTIFICATION",
+        Some("notifications"),
+        Some(batch_uuid),
+        json!({
+            "batch_id": batch_id_trimmed,
+            "deleted_count": res.rows_affected(),
+        }),
+    )
+    .await?;
+
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
