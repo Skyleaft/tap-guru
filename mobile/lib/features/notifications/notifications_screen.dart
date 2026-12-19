@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ui/responsive.dart';
 import 'notifications_provider.dart';
 
 class NotificationsScreen extends ConsumerWidget {
@@ -16,16 +17,29 @@ class NotificationsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(notificationsProvider);
     final colors = Theme.of(context).colorScheme;
+    final showCompactAction = MediaQuery.sizeOf(context).width < 440;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Kotak Masuk Notifikasi'),
+        title: const Text(
+          'Kotak Masuk Notifikasi',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           if (state.unreadCount > 0)
-            TextButton(
-              onPressed: () => ref.read(notificationsProvider.notifier).markAllRead(),
-              child: const Text('Tandai Semua Dibaca'),
-            ),
+            showCompactAction
+                ? IconButton(
+                    tooltip: 'Tandai Semua Dibaca',
+                    onPressed: () =>
+                        ref.read(notificationsProvider.notifier).markAllRead(),
+                    icon: const Icon(Icons.done_all_rounded),
+                  )
+                : TextButton(
+                    onPressed: () =>
+                        ref.read(notificationsProvider.notifier).markAllRead(),
+                    child: const Text('Tandai Semua Dibaca'),
+                  ),
         ],
       ),
       body: RefreshIndicator(
@@ -38,7 +52,7 @@ class NotificationsScreen extends ConsumerWidget {
                 ],
               )
             : ListView.separated(
-                padding: const EdgeInsets.all(16),
+                padding: ResponsiveLayout.listPadding(context, bottomExtra: 16),
                 itemCount: state.items.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, idx) {

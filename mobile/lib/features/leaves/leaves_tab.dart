@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ui/responsive.dart';
 import 'leaves_provider.dart';
 
 class LeavesTab extends ConsumerStatefulWidget {
@@ -107,11 +108,12 @@ class _LeavesTabState extends ConsumerState<LeavesTab> {
   Widget build(BuildContext context) {
     final state = ref.watch(leavesProvider);
     final colors = Theme.of(context).colorScheme;
+    final isCompact = ResponsiveLayout.isCompact(context);
 
     return RefreshIndicator(
       onRefresh: () => ref.read(leavesProvider.notifier).loadLeaves(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveLayout.listPadding(context),
         children: [
           M3ECard(
             variant: M3ECardVariant.elevated,
@@ -127,10 +129,20 @@ class _LeavesTabState extends ConsumerState<LeavesTab> {
                 ),
                 const SizedBox(height: 12),
                 SegmentedButton<String>(
+                  showSelectedIcon: !isCompact,
                   segments: const [
-                    ButtonSegment(value: 'IZIN', label: Text('Izin')),
-                    ButtonSegment(value: 'SAKIT', label: Text('Sakit')),
-                    ButtonSegment(value: 'CUTI', label: Text('Cuti')),
+                    ButtonSegment(
+                      value: 'IZIN',
+                      label: Text('Izin', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+                    ),
+                    ButtonSegment(
+                      value: 'SAKIT',
+                      label: Text('Sakit', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+                    ),
+                    ButtonSegment(
+                      value: 'CUTI',
+                      label: Text('Cuti', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+                    ),
                   ],
                   selected: {_leaveType},
                   onSelectionChanged: (s) => setState(() => _leaveType = s.first),
@@ -139,7 +151,11 @@ class _LeavesTabState extends ConsumerState<LeavesTab> {
                 OutlinedButton.icon(
                   onPressed: _pickRange,
                   icon: const Icon(Icons.date_range_rounded),
-                  label: Text('${_fmtDate(_startDate)} s.d. ${_fmtDate(_endDate)}'),
+                  label: Text(
+                    '${_fmtDate(_startDate)} s.d. ${_fmtDate(_endDate)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -172,6 +188,8 @@ class _LeavesTabState extends ConsumerState<LeavesTab> {
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
                       'Lampiran: $_attachmentName',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -216,8 +234,11 @@ class _LeavesTabState extends ConsumerState<LeavesTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
                         children: [
                           Text(
                             '${item.leaveType} • ${item.startDate} s.d. ${item.endDate}',

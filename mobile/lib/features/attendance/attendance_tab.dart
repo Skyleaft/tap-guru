@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ui/responsive.dart';
 import 'attendance_provider.dart';
 
 class AttendanceTab extends ConsumerWidget {
@@ -30,7 +31,7 @@ class AttendanceTab extends ConsumerWidget {
     return RefreshIndicator(
       onRefresh: () => ref.read(attendanceProvider.notifier).loadToday(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: ResponsiveLayout.listPadding(context),
         children: [
           if (state.school != null)
             M3ECard(
@@ -72,8 +73,11 @@ class AttendanceTab extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     Text(
                       'Status Lokasi & GPS',
@@ -205,6 +209,8 @@ class AttendanceTab extends ConsumerWidget {
                         : canCheckIn
                             ? 'Tap Check-In Sekarang'
                             : 'Sudah Check-In',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -219,6 +225,8 @@ class AttendanceTab extends ConsumerWidget {
                     att?.checkOutAt != null
                         ? 'Sudah Check-Out'
                         : 'Tap Check-Out Pulang',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],
@@ -248,13 +256,23 @@ class _TimeTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 4),
           Text(
-            value,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
           ),
         ],
       ),
