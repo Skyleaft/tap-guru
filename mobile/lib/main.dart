@@ -12,6 +12,7 @@ import 'core/ui/responsive.dart';
 import 'features/attendance/attendance_tab.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/login_screen.dart';
+import 'features/calendar/calendar_tab.dart';
 import 'features/leaves/leaves_provider.dart';
 import 'features/leaves/leaves_tab.dart';
 import 'features/logs/logs_tab.dart';
@@ -81,7 +82,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         if (type == 'LEAVE_REVIEW' && mounted) {
           final leaveId = data['leave_id'] as String?;
           ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-          setState(() => _tabIndex = 2);
+          setState(() => _tabIndex = 3);
         }
       },
     );
@@ -106,7 +107,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         builder: (_) => NotificationsScreen(
           onOpenLeaveDeepLink: (leaveId) {
             ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-            if (mounted) setState(() => _tabIndex = 2);
+            if (mounted) setState(() => _tabIndex = 3);
           },
         ),
       ),
@@ -198,6 +199,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
         children: const [
           AttendanceTab(),
           LogsTab(),
+          CalendarTab(),
           LeavesTab(),
         ],
       ),
@@ -230,9 +232,14 @@ class _FloatingGlassNavBar extends StatelessWidget {
       label: 'Riwayat',
     ),
     (
+      icon: Icons.calendar_month_outlined,
+      selectedIcon: Icons.calendar_month_rounded,
+      label: 'Kalender',
+    ),
+    (
       icon: Icons.event_note_outlined,
       selectedIcon: Icons.event_note_rounded,
-      label: 'Cuti / Izin',
+      label: 'Izin',
     ),
   ];
 

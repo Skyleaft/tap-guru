@@ -1,6 +1,8 @@
 use axum::{extract::State, Json};
+use sea_orm::{EntityTrait, QueryOrder};
 
-use crate::features::school_settings::dto::{MobileAppVersionDto, MobileSchoolDto};
+use crate::db::entities::holidays;
+use crate::features::school_settings::dto::{HolidayDto, MobileAppVersionDto, MobileSchoolDto};
 use crate::features::school_settings::get_settings::load_school_settings;
 use crate::shared::auth::CurrentUser;
 use crate::shared::error::AppResult;
@@ -32,7 +34,20 @@ pub async fn get_mobile_school(
         check_in_deadline: m.check_in_deadline,
         check_out_start: m.check_out_start,
         timezone: m.timezone,
+        working_days: m.working_days,
     }))
+}
+
+pub async fn list_mobile_holidays(
+    State(state): State<AppState>,
+    _user: CurrentUser,
+) -> AppResult<Json<Vec<HolidayDto>>> {
+    let items = holidays::Entity::find()
+        .order_by_asc(holidays::Column::HolidayDate)
+        .all(&state.db)
+        .await?;
+
+    Ok(Json(items.into_iter().map(HolidayDto::from).collect()))
 }
 
 pub async fn get_mobile_app_version(
