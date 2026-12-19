@@ -3,12 +3,15 @@ import 'dart:ui';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/notifications/push_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/ui/permissions_sheet.dart';
 import 'core/ui/responsive.dart';
+import 'features/attendance/attendance_provider.dart';
 import 'features/attendance/attendance_tab.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/login_screen.dart';
@@ -94,10 +97,12 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
   }
 
   Future<void> _initPushAndUpdater() async {
-    // Check for app updates independently so push initialization never blocks it.
-    _checkUpdateSilently();
+    final pushService = ref.read(pushNotificationServiceProvider);
 
-    await ref.read(pushNotificationServiceProvider).initialize(
+    // Initialize listeners & notification channel silently without firing
+    // raw OS popups on first open.
+    await pushService.initialize(
+      promptPermission: false,
       onMessageReceived: () {
         if (mounted) {
           ref.read(notificationsProvider.notifier).load();
@@ -116,7 +121,51 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
         }
       },
     );
-    await ref.read(pushNotificationServiceProvider).syncDeviceToken();
+
+    await _maybeShowPermissionOnboarding(pushService);
+    await pushService.syncDeviceToken();
+
+    // Run update check after permission onboarding so two bottom sheets never
+    // collide on first launch.
+    await _checkUpdateSilently();
+  }
+
+  Future<void> _maybeShowPermissionOnboarding(
+    PushNotificationService pushService,
+  ) async {
+    if (!mounted) return;
+    final alreadyShown = await PermissionPromptStore.hasShownPrompt();
+    if (alreadyShown) return;
+
+    final notifGranted = await pushService.areNotificationsGranted();
+    var locGranted = false;
+    try {
+      final locPerm = await Geolocator.checkPermission();
+      locGranted = locPerm == LocationPermission.always ||
+          locPerm == LocationPermission.whileInUse;
+    } catch (_) {}
+
+    if (notifGranted && locGranted) {
+      await PermissionPromptStore.markPromptShown();
+      return;
+    }
+    if (!mounted) return;
+
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => PermissionsOnboardingSheet(
+        hasNotificationPermission: notifGranted,
+        onRequestNotifications: pushService.requestNotificationPermission,
+      ),
+    );
+
+    if (mounted) {
+      ref.read(attendanceProvider.notifier).refreshDistance(
+            promptPermission: false,
+          );
+    }
   }
 
   Future<void> _showUpdateSheet(AppUpdateInfo info) async {
