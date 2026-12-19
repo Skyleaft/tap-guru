@@ -12,6 +12,7 @@
 		snackbar
 	} from 'm3-svelte';
 	import iconCampaign from '@ktibow/iconset-material-symbols/campaign';
+	import iconDelete from '@ktibow/iconset-material-symbols/delete';
 	import DataTable from '$lib/components/DataTable.svelte';
 	import {
 		apiFetch,
@@ -27,6 +28,7 @@
 	let teachers = $state<AuthUser[]>([]);
 	let history = $state<BroadcastHistoryItem[]>([]);
 	let sending = $state(false);
+	let deletingBatchId = $state<string | null>(null);
 
 	async function loadInitial() {
 		try {
@@ -80,6 +82,28 @@
 			snackbar(e instanceof Error ? e.message : 'Gagal mengirim pengumuman.');
 		} finally {
 			sending = false;
+		}
+	}
+
+	async function handleDelete(item: BroadcastHistoryItem) {
+		if (!item.batch_id) {
+			snackbar('Broadcast lama ini tidak memiliki batch ID untuk dihapus.');
+			return;
+		}
+		if (!confirm(`Hapus broadcast "${item.title}" dari riwayat dan inbox guru?`)) {
+			return;
+		}
+		deletingBatchId = item.batch_id;
+		try {
+			await apiFetch(`/web/notifications/history/${item.batch_id}`, {
+				method: 'DELETE'
+			});
+			history = history.filter((h) => h.batch_id !== item.batch_id);
+			snackbar('Broadcast berhasil dihapus.');
+		} catch (e) {
+			snackbar(e instanceof Error ? e.message : 'Gagal menghapus broadcast.');
+		} finally {
+			deletingBatchId = null;
 		}
 	}
 
@@ -146,11 +170,11 @@
 	<div class="history-pane">
 		<h2>Riwayat Broadcast</h2>
 		<DataTable
-			headers={['Waktu', 'Judul & Pesan', 'Penerima', 'Pengirim']}
+			headers={['Waktu', 'Judul & Pesan', 'Penerima', 'Pengirim', 'Aksi']}
 			isEmpty={history.length === 0}
 			emptyText="Belum ada broadcast yang dikirim."
 		>
-			{#each history as item}
+			{#each history as item (item.batch_id ?? `${item.created_at}-${item.title}`)}
 				<tr>
 					<td>{new Date(item.created_at).toLocaleString('id-ID')}</td>
 					<td>
@@ -159,6 +183,18 @@
 					</td>
 					<td>{item.recipients_count} guru</td>
 					<td>{item.created_by_name ?? '-'}</td>
+					<td>
+						<Button
+							variant="text"
+							size="s"
+							iconType="full"
+							title={item.batch_id ? 'Hapus broadcast' : 'Batch ID tidak tersedia'}
+							disabled={!item.batch_id || deletingBatchId === item.batch_id}
+							onclick={() => handleDelete(item)}
+						>
+							<Icon icon={iconDelete} />
+						</Button>
+					</td>
 				</tr>
 			{/each}
 		</DataTable>

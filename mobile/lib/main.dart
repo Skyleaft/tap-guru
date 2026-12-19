@@ -64,25 +64,49 @@ class TapGuruHomeShell extends ConsumerStatefulWidget {
   ConsumerState<TapGuruHomeShell> createState() => _TapGuruHomeShellState();
 }
 
-class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell> {
+class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initPushAndUpdater();
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(notificationsProvider.notifier).load();
+    }
+  }
+
   Future<void> _initPushAndUpdater() async {
     await ref.read(pushNotificationServiceProvider).initialize(
+      onMessageReceived: () {
+        if (mounted) {
+          ref.read(notificationsProvider.notifier).load();
+        }
+      },
       onDeepLink: (data) {
+        if (!mounted) return;
+        ref.read(notificationsProvider.notifier).load();
         final type = data['notif_type'] as String?;
-        if (type == 'LEAVE_REVIEW' && mounted) {
+        if (type == 'LEAVE_REVIEW') {
           final leaveId = data['leave_id'] as String?;
           ref.read(leavesProvider.notifier).highlightLeave(leaveId);
           setState(() => _tabIndex = 3);
+        } else if (type == 'BROADCAST') {
+          _openInbox();
         }
       },
     );

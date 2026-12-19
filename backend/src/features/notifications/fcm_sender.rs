@@ -141,6 +141,7 @@ pub fn spawn_fcm_push(
         };
 
         if tokens.is_empty() {
+            tracing::warn!("No registered FCM device_tokens found for target recipients; skipping push");
             return;
         }
 
@@ -155,9 +156,16 @@ pub fn spawn_fcm_push(
         let fcm_url = format!(
             "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
         );
-        let string_data = value_to_string_map(&data);
+        let mut string_data = value_to_string_map(&data);
+        string_data
+            .entry("title".to_string())
+            .or_insert_with(|| title.clone());
+        string_data
+            .entry("body".to_string())
+            .or_insert_with(|| body.clone());
         let mut sent_count = 0usize;
         let mut failed_count = 0usize;
+        let mut stale_token_ids = Vec::new();
 
         for dt in tokens {
             let payload = json!({
@@ -170,8 +178,28 @@ pub fn spawn_fcm_push(
                     "data": string_data,
                     "android": {
                         "priority": "HIGH",
+                        "ttl": "86400s",
                         "notification": {
-                            "channel_id": "tapguru_alerts"
+                            "channel_id": "tapguru_alerts",
+                            "sound": "default",
+                            "default_vibrate_timings": true,
+                            "notification_priority": "PRIORITY_HIGH",
+                            "visibility": "PUBLIC",
+                            "click_action": "FLUTTER_NOTIFICATION_CLICK"
+                        }
+                    },
+                    "apns": {
+                        "headers": {
+                            "apns-priority": "10"
+                        },
+                        "payload": {
+                            "aps": {
+                                "alert": {
+                                    "title": title,
+                                    "body": body,
+                                },
+                                "sound": "default"
+                            }
                         }
                     }
                 }
@@ -189,6 +217,9 @@ pub fn spawn_fcm_push(
                     failed_count += 1;
                     let status = resp.status();
                     let body_txt = resp.text().await.unwrap_or_default();
+                    if status.as_u16() == 404 || body_txt.contains("UNREGISTERED") {
+                        stale_token_ids.push(dt.id);
+                    }
                     tracing::warn!(%status, body = %body_txt, "FCM send returned non-2xx");
                 }
                 Err(err) => {
@@ -198,6 +229,19 @@ pub fn spawn_fcm_push(
                 _ => {
                     sent_count += 1;
                 }
+            }
+        }
+
+        if !stale_token_ids.is_empty() {
+            let count = stale_token_ids.len();
+            if let Err(err) = device_tokens::Entity::delete_many()
+                .filter(device_tokens::Column::Id.is_in(stale_token_ids))
+                .exec(&state.db)
+                .await
+            {
+                tracing::warn!(error = ?err, "Failed to prune unregistered FCM tokens");
+            } else {
+                tracing::info!(pruned_tokens = count, "Pruned unregistered FCM device tokens");
             }
         }
 

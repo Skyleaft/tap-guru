@@ -4,7 +4,7 @@ pub mod fcm_sender;
 pub mod inbox;
 
 use axum::{
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 
@@ -29,5 +29,9 @@ pub fn router() -> Router<AppState> {
         .route(
             "/web/notifications/history",
             get(broadcast::list_broadcast_history),
+        )
+        .route(
+            "/web/notifications/history/{batch_id}",
+            delete(broadcast::delete_broadcast),
         )
 }
