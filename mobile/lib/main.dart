@@ -67,6 +67,8 @@ class TapGuruHomeShell extends ConsumerStatefulWidget {
 class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
     with WidgetsBindingObserver {
   int _tabIndex = 0;
+  bool _updateSheetOpen = false;
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -87,10 +89,14 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       ref.read(notificationsProvider.notifier).load();
+      _checkUpdateSilently();
     }
   }
 
   Future<void> _initPushAndUpdater() async {
+    // Check for app updates independently so push initialization never blocks it.
+    _checkUpdateSilently();
+
     await ref.read(pushNotificationServiceProvider).initialize(
       onMessageReceived: () {
         if (mounted) {
@@ -111,18 +117,104 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
       },
     );
     await ref.read(pushNotificationServiceProvider).syncDeviceToken();
+  }
 
-    final updateInfo = await ref.read(updaterServiceProvider).checkForUpdate();
-    if (updateInfo != null && mounted) {
+  Future<void> _showUpdateSheet(AppUpdateInfo info) async {
+    if (!mounted || _updateSheetOpen) return;
+    _updateSheetOpen = true;
+    try {
       await showModalBottomSheet<void>(
         context: context,
-        isDismissible: !updateInfo.forceUpdate,
-        enableDrag: !updateInfo.forceUpdate,
+        isDismissible: !info.forceUpdate,
+        enableDrag: !info.forceUpdate,
         isScrollControlled: true,
         useSafeArea: true,
-        builder: (_) => UpdateBottomSheet(info: updateInfo),
+        builder: (_) => UpdateBottomSheet(info: info),
       );
+    } finally {
+      _updateSheetOpen = false;
     }
+  }
+
+  Future<void> _checkUpdateSilently() async {
+    if (_updateSheetOpen || _checkingUpdate) return;
+    _checkingUpdate = true;
+    try {
+      final updateInfo = await ref.read(updaterServiceProvider).checkForUpdate();
+      if (updateInfo != null && mounted) {
+        await _showUpdateSheet(updateInfo);
+      }
+    } finally {
+      _checkingUpdate = false;
+    }
+  }
+
+  Future<void> _checkUpdateManually() async {
+    if (_checkingUpdate) return;
+    _checkingUpdate = true;
+    final navigator = Navigator.of(context, rootNavigator: true);
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (dialogContext) => AlertDialog(
+        content: Row(
+          children: [
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Text(
+                'Memeriksa versi terbaru...',
+                style: Theme.of(dialogContext).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    UpdateCheckResult result;
+    try {
+      result = await ref.read(updaterServiceProvider).checkForUpdateDetailed();
+    } finally {
+      _checkingUpdate = false;
+      if (navigator.mounted && navigator.canPop()) {
+        navigator.pop();
+      }
+    }
+
+    if (!mounted) return;
+    if (result.updateInfo != null) {
+      await _showUpdateSheet(result.updateInfo!);
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final hasError = result.error != null;
+        return AlertDialog(
+          title: Text(hasError ? 'Gagal Memeriksa Pembaruan' : 'Aplikasi Sudah Terbaru'),
+          content: Text(
+            hasError
+                ? 'Versi saat ini: v${result.currentVersion}\n\n${result.error}'
+                : 'Anda sudah menggunakan versi terbaru (v${result.currentVersion}'
+                    '${result.latestVersion != null ? " / rilis ${result.latestVersion}" : ""}).',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   void _openInbox() {
@@ -202,6 +294,11 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Cek Pembaruan',
+            onPressed: _checkUpdateManually,
+            icon: const Icon(Icons.system_update_rounded),
+          ),
           IconButton(
             tooltip: 'Notifikasi',
             onPressed: _openInbox,

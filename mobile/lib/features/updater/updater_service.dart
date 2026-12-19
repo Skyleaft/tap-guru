@@ -32,6 +32,22 @@ class AppUpdateInfo {
   final String? expectedSha256;
 }
 
+class UpdateCheckResult {
+  const UpdateCheckResult({
+    required this.currentVersion,
+    this.latestVersion,
+    this.updateInfo,
+    this.error,
+  });
+
+  final String currentVersion;
+  final String? latestVersion;
+  final AppUpdateInfo? updateInfo;
+  final String? error;
+
+  bool get hasUpdate => updateInfo != null;
+}
+
 class UpdaterService {
   UpdaterService(this._apiDio);
 
@@ -74,9 +90,15 @@ class UpdaterService {
   }
 
   Future<AppUpdateInfo?> checkForUpdate() async {
+    final res = await checkForUpdateDetailed();
+    return res.updateInfo;
+  }
+
+  Future<UpdateCheckResult> checkForUpdateDetailed() async {
+    String currentVersion = '-';
     try {
       final pkg = await PackageInfo.fromPlatform();
-      final currentVersion = pkg.version;
+      currentVersion = pkg.version;
 
       String minSupported = '1.0.0';
       String apiLatestUrl =
@@ -91,26 +113,52 @@ class UpdaterService {
         if (policy != null) {
           minSupported =
               policy['min_supported_version'] as String? ?? minSupported;
-          apiLatestUrl =
-              policy['github_api_latest_url'] as String? ?? apiLatestUrl;
-          releasesHtmlUrl =
-              policy['github_releases_url'] as String? ?? releasesHtmlUrl;
+          final serverRepo =
+              (policy['github_releases_repo'] as String? ?? '').trim();
+          final isPlaceholderRepo =
+              serverRepo.isEmpty || serverRepo == 'tapguru/tapguru-mobile';
+          if (!isPlaceholderRepo) {
+            apiLatestUrl =
+                policy['github_api_latest_url'] as String? ?? apiLatestUrl;
+            releasesHtmlUrl =
+                policy['github_releases_url'] as String? ?? releasesHtmlUrl;
+          }
         }
       } catch (_) {}
 
       final ghResp = await _externalDio.get<Map<String, dynamic>>(
         apiLatestUrl,
-        options: Options(headers: {'Accept': 'application/vnd.github+json'}),
+        options: Options(
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'TapGuru-Mobile/$currentVersion',
+          },
+        ),
       );
       final gh = ghResp.data;
-      if (gh == null) return null;
+      if (gh == null) {
+        return UpdateCheckResult(
+          currentVersion: currentVersion,
+          error: 'Respons GitHub Releases kosong.',
+        );
+      }
 
       final tag = (gh['tag_name'] as String? ?? '').trim();
-      if (tag.isEmpty) return null;
+      if (tag.isEmpty) {
+        return UpdateCheckResult(
+          currentVersion: currentVersion,
+          error: 'Tag versi terbaru tidak ditemukan di GitHub Releases.',
+        );
+      }
 
       final hasNewer = compareSemver(tag, currentVersion) > 0;
       final forceUpdate = compareSemver(currentVersion, minSupported) < 0;
-      if (!hasNewer && !forceUpdate) return null;
+      if (!hasNewer && !forceUpdate) {
+        return UpdateCheckResult(
+          currentVersion: currentVersion,
+          latestVersion: tag,
+        );
+      }
 
       final assets = (gh['assets'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>()
@@ -133,7 +181,7 @@ class UpdaterService {
         }
       }
 
-      return AppUpdateInfo(
+      final info = AppUpdateInfo(
         currentVersion: currentVersion,
         latestVersion: tag,
         minSupportedVersion: minSupported,
@@ -143,8 +191,16 @@ class UpdaterService {
         apkDownloadUrl: apkUrl,
         expectedSha256: sha256Hex,
       );
-    } catch (_) {
-      return null;
+      return UpdateCheckResult(
+        currentVersion: currentVersion,
+        latestVersion: tag,
+        updateInfo: info,
+      );
+    } catch (e) {
+      return UpdateCheckResult(
+        currentVersion: currentVersion,
+        error: extractApiError(e),
+      );
     }
   }
 
