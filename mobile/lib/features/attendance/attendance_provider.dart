@@ -194,15 +194,17 @@ class AttendanceNotifier extends Notifier<TodayAttendanceState> {
         school: SchoolProfileInfo.fromJson(schoolData),
       );
 
-      await refreshDistance();
+      await refreshDistance(promptPermission: false);
     } catch (e) {
       state = state.copyWith(loading: false, error: extractApiError(e));
     }
   }
 
-  Future<void> refreshDistance() async {
+  Future<void> refreshDistance({bool promptPermission = true}) async {
     try {
-      final pos = await _location.getCurrentPosition();
+      final pos = await _location.getCurrentPosition(
+        promptPermission: promptPermission,
+      );
       final d = _location.distanceMeters(
         pos.latitude,
         pos.longitude,

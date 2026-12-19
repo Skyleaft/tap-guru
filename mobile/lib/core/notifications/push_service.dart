@@ -118,6 +118,7 @@ class PushNotificationService {
   Future<void> initialize({
     required DeepLinkCallback onDeepLink,
     VoidCallback? onMessageReceived,
+    bool promptPermission = true,
   }) async {
     if (_initialized) return;
     _initialized = true;
@@ -141,10 +142,12 @@ class PushNotificationService {
       },
     );
 
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.requestNotificationsPermission();
+    if (promptPermission) {
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.requestNotificationsPermission();
+    }
     await _ensureAndroidChannel(_localNotifications);
 
     try {
@@ -154,7 +157,9 @@ class PushNotificationService {
         );
       }
       final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(alert: true, badge: true, sound: true);
+      if (promptPermission) {
+        await messaging.requestPermission(alert: true, badge: true, sound: true);
+      }
       await messaging.setForegroundNotificationPresentationOptions(
         alert: true,
         badge: true,
@@ -208,6 +213,49 @@ class PushNotificationService {
       // Gracefully ignore when Firebase google-services.json is not yet configured in local dev
       debugPrint('FCM initialization skipped: $e');
     }
+  }
+
+  Future<bool> areNotificationsGranted() async {
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final androidPlugin = _localNotifications
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        return (await androidPlugin?.areNotificationsEnabled()) ?? false;
+      }
+      if (Firebase.apps.isNotEmpty) {
+        final settings =
+            await FirebaseMessaging.instance.getNotificationSettings();
+        return settings.authorizationStatus == AuthorizationStatus.authorized ||
+            settings.authorizationStatus == AuthorizationStatus.provisional;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<bool> requestNotificationPermission() async {
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final androidPlugin = _localNotifications
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        final granted = await androidPlugin?.requestNotificationsPermission();
+        if (granted == true) return true;
+        return (await androidPlugin?.areNotificationsEnabled()) ?? false;
+      }
+      if (Firebase.apps.isNotEmpty) {
+        final settings = await FirebaseMessaging.instance.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+        return settings.authorizationStatus == AuthorizationStatus.authorized ||
+            settings.authorizationStatus == AuthorizationStatus.provisional;
+      }
+    } catch (e) {
+      debugPrint('FCM requestNotificationPermission failed: $e');
+    }
+    return false;
   }
 
   Future<void> syncDeviceToken() async {

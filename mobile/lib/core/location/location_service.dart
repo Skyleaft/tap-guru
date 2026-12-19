@@ -18,7 +18,9 @@ class LocationSnapshot {
 }
 
 class LocationService {
-  Future<LocationSnapshot> getCurrentPosition() async {
+  Future<LocationSnapshot> getCurrentPosition({
+    bool promptPermission = true,
+  }) async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception('Layanan lokasi (GPS) perangkat tidak aktif.');
@@ -26,6 +28,9 @@ class LocationService {
 
     var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
+      if (!promptPermission) {
+        throw Exception('Izin lokasi belum diaktifkan.');
+      }
       permission = await Geolocator.requestPermission();
       if (permission == LocationPermission.denied) {
         throw Exception('Izin lokasi ditolak. Aktifkan izin lokasi untuk absensi.');
