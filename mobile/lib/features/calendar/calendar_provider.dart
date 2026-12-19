@@ -149,31 +149,40 @@ class CalendarNotifier extends Notifier<CalendarState> {
   Dio get _dio => ref.read(dioProvider);
 
   Future<void> loadAll() async {
+    final reqMonth = state.month;
+    final reqYear = state.year;
     state = state.copyWith(loading: true, clearError: true);
     try {
-      final results = await Future.wait([
-        _dio.get<Map<String, dynamic>>('/mobile/school'),
-        _dio.get<List<dynamic>>('/mobile/holidays'),
-        _dio.get<Map<String, dynamic>>(
-          '/mobile/attendance/logs',
-          queryParameters: {'month': state.month, 'year': state.year},
-        ),
-      ]);
+      final schoolFuture = _dio.get<Map<String, dynamic>>('/mobile/school');
+      final holidaysFuture = _dio.get<List<dynamic>>('/mobile/holidays');
+      final logsFuture = _dio.get<Map<String, dynamic>>(
+        '/mobile/attendance/logs',
+        queryParameters: {'month': reqMonth, 'year': reqYear},
+      );
 
-      final schoolJson = results[0].data!;
+      await Future.wait([schoolFuture, holidaysFuture, logsFuture]);
+
+      // Ignore stale response if the user already switched months.
+      if (state.month != reqMonth || state.year != reqYear) return;
+
+      final schoolResp = await schoolFuture;
+      final holidaysResp = await holidaysFuture;
+      final logsResp = await logsFuture;
+
+      final schoolJson = schoolResp.data ?? const <String, dynamic>{};
       final rawDays = (schoolJson['working_days'] as List<dynamic>?)
               ?.map((e) => (e as num).toInt())
               .toList() ??
           const [1, 2, 3, 4, 5];
 
-      final holidayList = results[1].data ?? const [];
+      final holidayList = holidaysResp.data ?? const <dynamic>[];
       final holidayMap = <String, CalendarHoliday>{};
       for (final item in holidayList) {
         final h = CalendarHoliday.fromJson(item as Map<String, dynamic>);
         holidayMap[h.holidayDate] = h;
       }
 
-      final logsJson = results[2].data!;
+      final logsJson = logsResp.data ?? const <String, dynamic>{};
       final summary = CalendarSummary.fromJson(
         logsJson['summary'] as Map<String, dynamic>? ?? const {},
       );
@@ -193,6 +202,7 @@ class CalendarNotifier extends Notifier<CalendarState> {
         summary: summary,
       );
     } catch (e) {
+      if (state.month != reqMonth || state.year != reqYear) return;
       state = state.copyWith(loading: false, error: extractApiError(e));
     }
   }
