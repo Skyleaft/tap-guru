@@ -1,6 +1,8 @@
 import 'dart:ui';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -70,12 +72,17 @@ class TapGuruHomeShell extends ConsumerStatefulWidget {
 class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
     with WidgetsBindingObserver {
   int _tabIndex = 0;
+  bool _navVisible = true;
+  late final PageController _pageController;
   bool _updateSheetOpen = false;
   bool _checkingUpdate = false;
+
+  static const _tabTitles = ['Absensi', 'Riwayat', 'Kalender', 'Izin'];
 
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(initialPage: _tabIndex);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initPushAndUpdater();
@@ -84,8 +91,30 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
 
   @override
   void dispose() {
+    _pageController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _goToTab(int idx, {bool animate = true}) {
+    if (!mounted) return;
+    if (!_navVisible) {
+      setState(() => _navVisible = true);
+    }
+    if (_tabIndex == idx) return;
+    HapticFeedback.selectionClick();
+    setState(() => _tabIndex = idx);
+    if (_pageController.hasClients) {
+      if (animate) {
+        _pageController.animateToPage(
+          idx,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _pageController.jumpToPage(idx);
+      }
+    }
   }
 
   @override
@@ -115,7 +144,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
         if (type == 'LEAVE_REVIEW') {
           final leaveId = data['leave_id'] as String?;
           ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-          setState(() => _tabIndex = 3);
+          _goToTab(3);
         } else if (type == 'BROADCAST') {
           _openInbox();
         }
@@ -272,7 +301,7 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
         builder: (_) => NotificationsScreen(
           onOpenLeaveDeepLink: (leaveId) {
             ref.read(leavesProvider.notifier).highlightLeave(leaveId);
-            if (mounted) setState(() => _tabIndex = 3);
+            _goToTab(3);
           },
         ),
       ),
@@ -320,7 +349,12 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
-    final unreadCount = ref.watch(notificationsProvider).unreadCount;
+    final notifState = ref.watch(notificationsProvider);
+    final unreadCount = notifState.unreadCount;
+    final unreadLeaveCount = notifState.items
+        .where((n) => !n.isRead && n.notifType == 'LEAVE_REVIEW')
+        .length;
+    final activeTabLabel = _tabTitles[_tabIndex];
 
     return Scaffold(
       extendBody: true,
@@ -333,13 +367,24 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            if (auth.user != null)
-              Text(
-                auth.user!.fullName,
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: child,
+              ),
+              child: Text(
+                auth.user != null
+                    ? '${auth.user!.fullName} • $activeTabLabel'
+                    : activeTabLabel,
+                key: ValueKey('${auth.user?.id}-$activeTabLabel'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
               ),
+            ),
           ],
         ),
         actions: [
@@ -364,30 +409,89 @@ class _TapGuruHomeShellState extends ConsumerState<TapGuruHomeShell>
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _tabIndex,
-        children: const [
-          AttendanceTab(),
-          LogsTab(),
-          CalendarTab(),
-          LeavesTab(),
-        ],
+      body: NotificationListener<UserScrollNotification>(
+        onNotification: (notification) {
+          if (notification.metrics.axis == Axis.vertical) {
+            if (notification.direction == ScrollDirection.reverse &&
+                _navVisible) {
+              setState(() => _navVisible = false);
+            } else if (notification.direction == ScrollDirection.forward &&
+                !_navVisible) {
+              setState(() => _navVisible = true);
+            }
+          }
+          return false;
+        },
+        child: PageView(
+          controller: _pageController,
+          onPageChanged: (idx) {
+            if (_tabIndex != idx || !_navVisible) {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _tabIndex = idx;
+                _navVisible = true;
+              });
+            }
+          },
+          children: const [
+            _KeepAlivePage(child: AttendanceTab()),
+            _KeepAlivePage(child: LogsTab()),
+            _KeepAlivePage(child: CalendarTab()),
+            _KeepAlivePage(child: LeavesTab()),
+          ],
+        ),
       ),
-      bottomNavigationBar: _FloatingGlassNavBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+      bottomNavigationBar: IgnorePointer(
+        ignoring: !_navVisible,
+        child: AnimatedSlide(
+          offset: _navVisible ? Offset.zero : const Offset(0, 1.35),
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(
+            opacity: _navVisible ? 1 : 0,
+            duration: const Duration(milliseconds: 200),
+            child: _FloatingGlassNavBar(
+              selectedIndex: _tabIndex,
+              leaveBadgeCount: unreadLeaveCount,
+              onDestinationSelected: _goToTab,
+            ),
+          ),
+        ),
       ),
     );
+  }
+}
+
+class _KeepAlivePage extends StatefulWidget {
+  const _KeepAlivePage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
 class _FloatingGlassNavBar extends StatelessWidget {
   const _FloatingGlassNavBar({
     required this.selectedIndex,
+    required this.leaveBadgeCount,
     required this.onDestinationSelected,
   });
 
   final int selectedIndex;
+  final int leaveBadgeCount;
   final ValueChanged<int> onDestinationSelected;
 
   static const _items = [
@@ -435,52 +539,54 @@ class _FloatingGlassNavBar extends StatelessWidget {
             ),
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(999),
                 boxShadow: [
                   BoxShadow(
-                    color: colors.shadow.withValues(alpha: isDark ? 0.35 : 0.14),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
+                    color: colors.shadow.withValues(alpha: isDark ? 0.38 : 0.16),
+                    blurRadius: 28,
+                    offset: const Offset(0, 12),
                   ),
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(999),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 64),
+                    constraints: const BoxConstraints(minHeight: 62),
                     padding: EdgeInsets.symmetric(
                       horizontal: isCompact ? 6 : 8,
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: colors.surfaceContainerHigh.withValues(
-                        alpha: isDark ? 0.65 : 0.75,
+                        alpha: isDark ? 0.68 : 0.78,
                       ),
-                      borderRadius: BorderRadius.circular(28),
+                      borderRadius: BorderRadius.circular(999),
                       border: Border.all(
                         color: isDark
-                            ? Colors.white.withValues(alpha: 0.14)
-                            : Colors.white.withValues(alpha: 0.65),
+                            ? Colors.white.withValues(alpha: 0.16)
+                            : Colors.white.withValues(alpha: 0.72),
                         width: 1.1,
                       ),
                     ),
-                    child: IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < _items.length; i++)
-                            Expanded(
-                              child: _GlassNavItem(
-                                icon: _items[i].icon,
-                                selectedIcon: _items[i].selectedIcon,
-                                label: _items[i].label,
-                                selected: selectedIndex == i,
-                                onTap: () => onDestinationSelected(i),
-                              ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (var i = 0; i < _items.length; i++)
+                          Flexible(
+                            flex: selectedIndex == i ? 2 : 1,
+                            child: _GlassNavItem(
+                              icon: _items[i].icon,
+                              selectedIcon: _items[i].selectedIcon,
+                              label: _items[i].label,
+                              selected: selectedIndex == i,
+                              isCompact: isCompact,
+                              showBadge: i == 3 && leaveBadgeCount > 0,
+                              onTap: () => onDestinationSelected(i),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -499,6 +605,8 @@ class _GlassNavItem extends StatelessWidget {
     required this.selectedIcon,
     required this.label,
     required this.selected,
+    required this.isCompact,
+    required this.showBadge,
     required this.onTap,
   });
 
@@ -506,6 +614,8 @@ class _GlassNavItem extends StatelessWidget {
   final IconData selectedIcon;
   final String label;
   final bool selected;
+  final bool isCompact;
+  final bool showBadge;
   final VoidCallback onTap;
 
   @override
@@ -513,48 +623,92 @@ class _GlassNavItem extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: label,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? colors.primaryContainer.withValues(alpha: 0.85)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                selected ? selectedIcon : icon,
-                size: 22,
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            splashColor: colors.primary.withValues(alpha: 0.14),
+            highlightColor: colors.primary.withValues(alpha: 0.08),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutBack,
+              padding: EdgeInsets.symmetric(
+                horizontal: selected ? (isCompact ? 12 : 16) : 12,
+                vertical: 10,
+              ),
+              decoration: BoxDecoration(
                 color: selected
-                    ? colors.onPrimaryContainer
-                    : colors.onSurfaceVariant,
+                    ? colors.primaryContainer.withValues(alpha: 0.92)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+                border: selected
+                    ? Border.all(
+                        color: colors.primary.withValues(alpha: 0.18),
+                        width: 1,
+                      )
+                    : null,
               ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? colors.onPrimaryContainer
-                      : colors.onSurfaceVariant,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnimatedScale(
+                    scale: selected ? 1.08 : 1.0,
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutBack,
+                    child: Badge(
+                      isLabelVisible: showBadge,
+                      smallSize: 8,
+                      child: Icon(
+                        selected ? selectedIcon : icon,
+                        size: 22,
+                        color: selected
+                            ? colors.onPrimaryContainer
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Flexible(
+                    child: AnimatedSize(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.centerLeft,
+                      child: selected
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(width: 7),
+                                Flexible(
+                                  child: AnimatedOpacity(
+                                    opacity: selected ? 1 : 0,
+                                    duration: const Duration(milliseconds: 200),
+                                    child: Text(
+                                      label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.onPrimaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
