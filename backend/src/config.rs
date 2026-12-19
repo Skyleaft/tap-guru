@@ -112,7 +112,7 @@ impl AppConfig {
             .filter(|v| !v.is_empty());
 
         let github_releases_repo = env::var("GITHUB_RELEASES_REPO")
-            .unwrap_or_else(|_| "tapguru/tapguru-mobile".to_string());
+            .unwrap_or_else(|_| "Skyleaft/tap-guru".to_string());
         let min_supported_app_version = env::var("MIN_SUPPORTED_APP_VERSION")
             .unwrap_or_else(|_| "1.0.0".to_string());
 

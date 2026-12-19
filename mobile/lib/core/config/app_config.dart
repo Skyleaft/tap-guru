@@ -25,6 +25,6 @@ class AppConfig {
 
   static String get defaultGithubRepo {
     if (_defineGithubRepo.isNotEmpty) return _defineGithubRepo;
-    return _env('GITHUB_RELEASES_REPO') ?? 'tapguru/tapguru-mobile';
+    return _env('GITHUB_RELEASES_REPO') ?? 'Skyleaft/tap-guru';
   }
 }
